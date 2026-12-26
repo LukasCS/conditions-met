@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conditions Met: a PC VR strategy game</title>
+<meta name="description" content="A first playable PC VR real-time strategy game. You die at your desk, wake up inside the game you played for ten years, and lead its people with your own hands.">
+<meta property="og:title" content="Conditions Met">
+<meta property="og:description" content="A PC VR strategy game played with your own hands, above a real valley. In development.">
+<meta property="og:image" content="img/goddess.jpg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23f2c14e' d='M3 1h2v14H3zM5 2h9l-3 3.5L14 9H5z'/%3E%3C/svg%3E">
+<style>
+:root{
+  --night:#17142e; --panel:#221d42; --line:#3d3668; --text:#ece7f5; --soft:#b9b2d4;
+  --gold:#f2c14e; --warm:#ffb45e; --grass:#8fc46a;
+  --serif:"Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--night);color:var(--text);font:17px/1.65 var(--sans);overflow-wrap:break-word}
+a{color:var(--gold)}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+img{display:block;width:100%;height:auto}
+.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
+header{position:relative;background:#0d0b1d}
+header img{max-height:82vh;min-height:320px;object-fit:cover;object-position:35% 40%}
+.title{position:absolute;left:0;right:0;bottom:0;padding:90px 0 26px;background:linear-gradient(transparent,rgba(13,11,29,.82) 45%,var(--night))}
+h1{font-family:var(--serif);font-size:clamp(38px,8vw,68px);line-height:1.05;margin:0;color:#fff;letter-spacing:.01em}
+.title p{margin:10px 0 0;max-width:640px;font-size:clamp(17px,2.4vw,21px);color:#fff}
+.tag{display:inline-block;margin-top:16px;padding:4px 12px;border:1px solid var(--gold);border-radius:99px;color:var(--gold);font-size:14px}
+nav{border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;flex-wrap:wrap;gap:4px 26px;padding-top:12px;padding-bottom:12px}
+nav a{text-decoration:none;font-size:15px}
+section{padding:52px 0 0}
+h2{font-family:var(--serif);font-size:clamp(27px,4vw,36px);line-height:1.2;margin:0 0 14px;color:var(--gold)}
+h3{font-family:var(--serif);font-size:21px;margin:0 0 6px;color:var(--warm)}
+p{margin:0 0 14px;max-width:68ch}
+ul{margin:0 0 14px;padding-left:22px;max-width:68ch}
+li{margin-bottom:6px}
+figure{margin:24px 0 0}
+figure img{border-radius:10px;border:1px solid var(--line);background:#000}
+figcaption{font-size:14px;color:var(--soft);padding:8px 2px 0}
+@media (min-width:900px){
+  .title{top:0;display:flex;align-items:flex-end;padding:0 0 34px;background:linear-gradient(transparent 70%,var(--night)),linear-gradient(90deg,transparent 36%,rgba(13,11,29,.62) 58%,rgba(13,11,29,.78))}
+  .title .wrap{width:100%;padding-left:min(44%,460px)}
+  h1{white-space:nowrap}
+}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.card p{margin:0;font-size:15.5px}
+.gifts{counter-reset:gift;list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:18px}
+.gifts li{counter-increment:gift;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:0;font-size:15.5px}
+.gifts b{display:block;font-family:var(--serif);font-size:19px;color:var(--warm)}
+.gifts b::before{content:counter(gift) ". "}
+table{width:100%;border-collapse:collapse;font-size:15.5px;margin-top:8px}
+caption{text-align:left;color:var(--soft);font-size:14px;padding-bottom:8px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+thead th{color:var(--gold);font-weight:600;border-bottom:2px solid var(--line)}
+tbody th{font-weight:600;width:24%}
+.state{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;margin-top:8px}
+.state .card ul{margin:0;padding-left:20px;font-size:15.5px}
+.done h3{color:var(--grass)}
+details{margin-top:18px;max-width:68ch}
+summary{cursor:pointer;color:var(--gold)}
+kbd{font:13px/1 ui-monospace,Consolas,monospace;border:1px solid var(--line);border-radius:4px;padding:2px 6px;background:var(--panel);white-space:nowrap}
+footer{margin-top:64px;border-top:1px solid var(--line);padding:22px 0 40px;color:var(--soft);font-size:14px}
+@media (max-width:720px){
+  body{font-size:16px}
+  header img{height:520px;object-position:22% 40%}
+  .two,.cards{grid-template-columns:1fr}
+  .two{gap:0}
+  caption{display:block}
+  thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  table,tbody,tr,th,td{display:block;width:100%}
+  tbody th{width:100%;border:0;padding:14px 0 2px;color:var(--warm)}
+  tr{border-bottom:1px solid var(--line);padding-bottom:8px}
+  td{border:0;padding:2px 0}
+  td::before{content:attr(data-label) ": ";color:var(--soft)}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <img src="img/goddess.jpg" width="1440" height="900" alt="A goddess in a white and blue robe stands on a stone shrine above a green valley at sunrise. Small soldiers wait beside her.">
+  <div class="title">
+    <div class="wrap">
+      <h1>Conditions Met</h1>
+      <p>A real-time strategy game for PC VR. You die at your desk, wake up inside the game you played for ten years, and lead its people with your own hands.</p>
+      <span class="tag">First playable, in development. No download yet.</span>
+    </div>
+  </div>
+</header>
+
+<nav aria-label="Sections">
+  <div class="wrap">
+    <a href="#story">Story</a>
+    <a href="#play">How you play</a>
+    <a href="#gifts">Seven gifts</a>
+    <a href="#return">Return by Death</a>
+    <a href="#controls">Controls</a>
+    <a href="#state">State of the work</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<section id="story">
+  <h2>The story</h2>
+  <p>It starts in your bedroom, in first person. You lost your parents, left school and sat down to play <em>Everbanner</em>. Ten years later you are the strongest player it has, and the biggest update in its history has just come out.</p>
+  <p>You get up for one more drink. Your heart stops.</p>
+  <p>You open your eyes at level 1 in Orrenhal, a land that arrived with the update. The goddess Ysmere tells you that her world is dying: something called the Fading takes the colour out of the land, one village at a time. The gods cannot step in, and every player they sent before you has failed.</p>
+  <p><small>The opening scenes show a death from heart failure and speak of the loss of parents.</small></p>
+  <figure>
+    <img loading="lazy" src="img/update.jpg" width="1200" height="750" alt="A night-time desk with a row of drink cans. The monitor shows Everbanner, The Update, and a Play button.">
+    <figcaption>The bedroom, on the night of the update. The objects in the room can be touched.</figcaption>
+  </figure>
+</section>
+
+<section id="play">
+  <h2>How you play</h2>
+  <p>You stand above a real valley, as large as a giant. There is no map on a table and no edge: the land runs to mountains that rise higher than your eyes. The people below are small enough to fit between two fingers.</p>
+  <figure>
+    <img loading="lazy" src="img/lift.jpg" width="1600" height="900" alt="A giant hand holds a tiny villager above the village hall. A river, a bridge and the enemy camp lie behind.">
+    <figcaption>Pick a villager up and set her down where she should work.</figcaption>
+  </figure>
+  <div class="cards">
+    <div class="card"><h3>Build a village</h3><p>Gather food, wood and gold. Take small buildings from the palm of your hand and place them on the land. Reach the Banner Age for new buildings and soldiers.</p></div>
+    <div class="card"><h3>Lead an army</h3><p>Sweep your flat hand over soldiers to select them, then draw the way they should go. A line that ends on an enemy is an attack. A closed line is a patrol.</p></div>
+    <div class="card"><h3>Fight yourself</h3><p>Throw wind with a push of your hand. As your level rises you also learn to heal and to call down a meteor. Each power needs time to recharge.</p></div>
+    <div class="card"><h3>Three heights</h3><p>Come near to handle one person, stay at command height for the battle, or rise into the sky, where the armies show as banners.</p></div>
+  </div>
+  <figure>
+    <img loading="lazy" src="img/meteor.jpg" width="1200" height="675" alt="A meteor bursts inside a golden circle beside a fight between red soldiers, raiders and a troll.">
+    <figcaption>The meteor lands beside the fight. The panel in the lower left corner is the desktop view of the wrist display.</figcaption>
+  </figure>
+  <p style="margin-top:22px">Waves of raiders come down from the north, on foot, on beasts and with trolls. Hold the village and break their war totem, and the colour comes back to the land.</p>
+  <figure>
+    <img loading="lazy" src="img/fading.jpg" width="1200" height="675" alt="A sharp line crosses the valley. On this side the land is green, on the far side trees, ground and mountains are grey.">
+    <figcaption>The Fading, seen from command height.</figcaption>
+  </figure>
+</section>
+
+<section id="gifts">
+  <h2>One of seven gifts</h2>
+  <p>The goddess offers seven gifts. You see each one at work in the valley, choose one, and your hands change with it.</p>
+  <ol class="gifts">
+    <li><b>Storm Sovereign</b>Your wind returns three times as fast and throws enemies twice the distance.</li>
+    <li><b>Hands of Plenty</b>Your people gather at double speed.</li>
+    <li><b>Legion's Call</b>Eight swordsmen and four archers answer to you from the first moment.</li>
+    <li><b>Divine Bulwark</b>Your buildings are three times as tough, and the Hall shoots back three times as hard.</li>
+    <li><b>Avatar of War</b>A champion fights for you and grows stronger as your level rises.</li>
+    <li><b>Chrono Veil</b>Every enemy walks and strikes 35% more slowly.</li>
+    <li><b>Oath of Rebirth</b>Each of your soldiers who falls gets up once more, back at the Hall.</li>
+  </ol>
+  <div class="two">
+    <figure>
+      <img loading="lazy" src="img/gift.jpg" width="1200" height="750" alt="A small storm in a glass bell on a stone pillar, with the name Storm Sovereign and its effect written above it.">
+      <figcaption>One of the seven, waiting on its stone.</figcaption>
+    </figure>
+    <figure>
+      <img loading="lazy" src="img/shrine.jpg" width="1200" height="750" alt="Stone pillars marked with a hand, in a half circle before the goddess.">
+      <figcaption>The stones of the gifts, before the goddess.</figcaption>
+    </figure>
+  </div>
+  <figure>
+    <img loading="lazy" src="img/races.jpg" width="1200" height="750" alt="Four banners at the shrine with signs naming four peoples. Three of them are marked later.">
+    <figcaption>Four peoples are planned, each with its own campaign. Only the Hearthfolk can be played today.</figcaption>
+  </figure>
+</section>
+
+<section id="return">
+  <h2>Return by Death</h2>
+  <p>One power is yours and was not given to you by anyone. Your heart now beats in the Hall of the village. If the Hall falls, you die, and then you come back.</p>
+  <ul>
+    <li>You choose one of up to three earlier moments: after the first lessons, on reaching the Banner Age, or after the fourth wave.</li>
+    <li>You keep your level, your powers and your gift. Buildings, people and stores are as they were at that moment.</li>
+    <li>The enemy does the same things again, and only you remember. Grey footprints show where they walked, and your hand turns cold before a wave you have seen.</li>
+  </ul>
+  <figure style="max-width:640px">
+    <img loading="lazy" src="img/return.jpg" width="768" height="475" alt="In darkness the words conditions met, the line Choose the moment, and a ring of light holding a small picture of the valley.">
+    <figcaption>Choosing the moment to return to.</figcaption>
+  </figure>
+</section>
+
+<section id="controls">
+  <h2>Controls</h2>
+  <p>The game is made for controllers and for bare hands. Bare hands work only where the headset software gives hand data. Neither has been tried on a real headset yet.</p>
+  <table>
+    <caption>The controller buttons are those of Meta Quest Touch controllers, for a right-handed player.</caption>
+    <thead><tr><th scope="col">To do this</th><th scope="col">Controllers</th><th scope="col">Bare hands</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Pick up a person, touch things</th><td data-label="Controllers">Trigger</td><td data-label="Bare hands">Pinch</td></tr>
+      <tr><th scope="row">Give a job</th><td data-label="Controllers">Let go of the trigger over a tree, field, mine, building site or enemy</td><td data-label="Bare hands">Open the pinch there</td></tr>
+      <tr><th scope="row">Select soldiers</th><td data-label="Controllers">Hold grip, then trigger, and sweep over them</td><td data-label="Bare hands">Flat hand, palm down, sweep over them</td></tr>
+      <tr><th scope="row">Move, attack, patrol</th><td data-label="Controllers">With soldiers selected, trigger on the ground and draw</td><td data-label="Bare hands">Pinch on the ground and draw</td></tr>
+      <tr><th scope="row">Clear the selection</th><td data-label="Controllers">Short press of B or Y</td><td data-label="Bare hands">Turn the palm up and close it</td></tr>
+      <tr><th scope="row">Move over the land</th><td data-label="Controllers">Hold grip and pull</td><td data-label="Bare hands">Pinch with both hands and pull, or pull with a fist</td></tr>
+      <tr><th scope="row">Turn</th><td data-label="Controllers">Right stick left or right</td><td data-label="Bare hands">Pull around a point with both hands</td></tr>
+      <tr><th scope="row">Higher or lower</th><td data-label="Controllers">Right stick up or down</td><td data-label="Bare hands">Touch the arrows on the back of your other forearm</td></tr>
+      <tr><th scope="row">Build</th><td data-label="Controllers">Hold X on the left controller, take a building, place it, turn your wrist to rotate it</td><td data-label="Bare hands">Turn your left palm up, then the same</td></tr>
+      <tr><th scope="row">Train people, advance an age</th><td data-label="Controllers">Trigger on a building, then on a figure above it</td><td data-label="Bare hands">Pinch in the same way</td></tr>
+      <tr><th scope="row">Throw wind</th><td data-label="Controllers">Hold B or Y and swing</td><td data-label="Bare hands">Open palm, push fast</td></tr>
+      <tr><th scope="row">Heal</th><td data-label="Controllers">Press the green mark at your wrist with the trigger, then hold the left trigger over the wounded</td><td data-label="Bare hands">Pinch the green mark, then hold a still palm over them</td></tr>
+      <tr><th scope="row">Meteor</th><td data-label="Controllers">Hold grip as a fist, lift a little, strike down</td><td data-label="Bare hands">Make a fist, lift, strike down</td></tr>
+      <tr><th scope="row">Skip a scene you have seen</th><td data-label="Controllers">Hold the menu button for 1.5 seconds</td><td data-label="Bare hands">Hold both palms up for 1.5 seconds</td></tr>
+    </tbody>
+  </table>
+  <details>
+    <summary>Mouse and keyboard (a test mode, not meant for players)</summary>
+    <p style="margin-top:10px">Left button picks up, gives jobs and draws paths. <kbd>Shift</kbd> and drag selects, <kbd>Esc</kbd> clears. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or the middle button move, <kbd>Q</kbd> and <kbd>E</kbd> turn, the wheel changes height. <kbd>Tab</kbd> opens building, <kbd>R</kbd> rotates. <kbd>1</kbd> wind, <kbd>2</kbd> heal, <kbd>3</kbd> meteor, then use the right button. Hold <kbd>Space</kbd> to skip a seen scene.</p>
+  </details>
+</section>
+
+<section id="state">
+  <h2>State of the work</h2>
+  <p>As of 25 December 2026. This is a first playable for Windows, made with Unity and OpenXR. It is not finished, and it has <strong>never been worn in a headset</strong>.</p>
+  <div class="state">
+    <div class="card done">
+      <h3>Built, and checked by software</h3>
+      <ul>
+        <li>The story from the bedroom to the end of the first valley.</li>
+        <li>One valley, one people, seven gifts, three powers, two ages, Return by Death.</li>
+        <li>A scripted run of the Windows build goes through every scene. It ends the war with developer commands.</li>
+        <li>An automatic player, with no hands, wins the valley with each of the seven gifts in 15 to 24 minutes, and loses when it does nothing.</li>
+        <li>380 automated tests pass in the Unity editor, and one is skipped in that run.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Not tried yet</h3>
+      <ul>
+        <li>Comfort, both eyes, real hands, controllers and speed in a headset.</li>
+        <li>A whole valley played by a person.</li>
+        <li>Whether it is fun and how hard it is.</li>
+        <li>The sound, which nobody has listened to yet.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Still missing</h3>
+      <ul>
+        <li>The other three peoples, their campaigns and more valleys.</li>
+        <li>Real voices. The test build uses machine voices that will not be released.</li>
+        <li>Saving in the middle of a valley.</li>
+        <li>Settings and a way to quit during the war.</li>
+        <li>More detailed models. Everything is built in code and looks plain up close.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    Conditions Met is a working title. All pictures were drawn by the game itself on a desktop computer, without a headset. Some were cut or made smaller for this page.
+  </div>
+</footer>
+
+</body>
+</html>
