@@ -1,0 +1,65 @@
+# The whole game in the built program, without a person. Commands: game/Assets/Game/App/ScriptRunner.cs
+# pwsh tools/unity.ps1 -Task Script      runs it without a window and without sound
+speed 3
+expect stage S0
+play S0
+expect stage S1
+touch room.photo 1
+wait 2
+shot built-S1
+touch room.letter 1
+touch room.desk 1
+until stage S2 90
+wait 3
+play S2
+wait 8
+shot built-S3
+play S3
+touch room.fridge
+touch room.handle
+wait 1
+shot built-S4
+touch room.can 0.5
+until stage S5 30
+until stage S6 60
+wait 3
+shot built-S6
+until stage S7 60
+wait 12
+shot built-S7
+until stage S8 60
+wait 14
+shot built-S8
+play S8
+wait 6
+shot built-S9
+play S9 3
+expect gift = 3
+wait 6
+shot built-S10
+play S10
+play S11
+expect stage S12
+wait 4
+lift villager
+drop tree
+until wood 210 90
+select swordsmen
+path 78,86 100,84 114,96
+wait 3
+shot built-S12
+# the Hall falls, he goes back, and wins the second life
+lose
+wait 12
+shot built-return
+touch anchor.1 0.5
+until life 2 60
+wait 6
+expect stage S12
+shot built-second-life
+win
+until stage S13 60
+wait 20
+shot built-S13
+touch end.rest
+wait 4

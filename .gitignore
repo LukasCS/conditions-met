@@ -1,0 +1,16 @@
+# planning notes, never published
+/docs/
+/artifacts/
+/build/
+/game/Library/
+/game/Logs/
+/game/Temp/
+/game/obj/
+/game/UserSettings/
+/game/*.csproj
+/game/*.sln
+/game/*.slnx
+# internal notes, and temporary Windows voices that may not be published
+/MISTAKES.md
+/STATUS.md
+/game/Assets/Game/Audio/Resources/Voice/*
