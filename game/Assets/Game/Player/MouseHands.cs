@@ -17,6 +17,7 @@ namespace CM.Player
         public int TurnDown;                    // Q = -1, E = 1
         public int PowerDown;                   // 1 wind, 2 heal, 3 meteor
         public bool TabDown, EscapeDown, MenuDown;
+        public bool ActDown, Works;             // F and G: what the own people does with the hands
 
         public static FlatInput Read()
         {
@@ -36,6 +37,7 @@ namespace CM.Player
                 f.TurnDown = (k.eKey.wasPressedThisFrame ? 1 : 0) - (k.qKey.wasPressedThisFrame ? 1 : 0);
                 f.PowerDown = k.digit1Key.wasPressedThisFrame ? 1 : k.digit2Key.wasPressedThisFrame ? 2 : k.digit3Key.wasPressedThisFrame ? 3 : 0;
                 f.TabDown = k.tabKey.wasPressedThisFrame; f.EscapeDown = k.escapeKey.wasPressedThisFrame; f.MenuDown = k.mKey.wasPressedThisFrame;
+                f.ActDown = k.fKey.wasPressedThisFrame; f.Works = k.gKey.isPressed;
                 f.Shift = k.shiftKey.isPressed; f.Skip = k.spaceKey.isPressed;
             }
             return f;
@@ -58,6 +60,9 @@ namespace CM.Player
         public Func<Ray, Vector3?> Ground;
         public bool Threw, Struck, Heal, Sweep, BuildPalm;
         public Vector3 ThrowWay;                // world space
+        public bool Act, Works, Tossed;         // what the own people does: F stamps, pulls up or throws, G draws, sows or holds the banner
+        public Vector3 At, TossWay;             // the ground under the mouse; how fast the held thing flies
+        Vector3 before, drift;
         public PowerPose Pose;
 
         public MouseHands(PlayerRig rig) { this.rig = rig; }
@@ -83,6 +88,13 @@ namespace CM.Player
             if (giant) Powers(input, ray, ref point);
             else wasRight = false;
             Sweep = giant && input.Shift && input.Left;
+            At = point;
+            drift = Vector3.Lerp(drift, point - before, 1 - Mathf.Exp(-dt / 0.15f)); before = point;
+            Works = giant && input.Works && !input.Left;
+            Tossed = giant && input.ActDown && input.Left;
+            Act = giant && input.ActDown && !input.Left;
+            Vector3 fly = new Vector3(drift.x, 0, drift.z);
+            if (Tossed) TossWay = (fly.magnitude > 0.004f * rig.Scale ? fly.normalized : rig.LookFlat) * 2.6f + Vector3.up * 1.2f;
 
             hand.Valid = true;
             hand.Source = HandSourceKind.Mouse;

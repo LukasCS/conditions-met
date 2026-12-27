@@ -11,7 +11,7 @@ Shader "CM/Painted"
     {
         Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry" }
         HLSLINCLUDE
-
+        #define CM_LIVING
         #include "CMCommon.hlsl"
         CBUFFER_START(UnityPerMaterial)
             float4 _Tint; float _Glow; float _Grey;
@@ -54,7 +54,7 @@ Shader "CM/Painted"
             {
                 ShadowVaryings o = (ShadowVaryings)0;
                 UNITY_SETUP_INSTANCE_ID(v);
-                float3 p = TransformObjectToWorld(v.positionOS.xyz); p += CMBend(p, v.extra.w);
+                CMLiving(v.positionOS.xyz, v.color, v.extra.y); float3 p = TransformObjectToWorld(v.positionOS.xyz); p += CMBend(p, v.extra.w);
                 float3 n = TransformObjectToWorldNormal(v.normalOS);
                 o.positionCS = CMShadowPosition(p, n);
                 return o;

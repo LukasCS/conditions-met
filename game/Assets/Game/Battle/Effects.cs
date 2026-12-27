@@ -12,7 +12,7 @@ namespace CM.Battle
             public Vector3 Pos, Speed; public Color32 Color;
             public float Size, Grow, Age, Life, Fall, Drag, Glow; public Mark Mark; public bool Along;
         }
-        struct Shot { public Vector3 From, To; public float Age, Life, High; public bool Stone, Used; public int Target; }
+        struct Shot { public Vector3 From, To; public float Age, Life, High; public Missile Kind; public bool Used; public int Target; public GameObject Go; }
         struct Rock { public GameObject Go; public V2 Point; public Vector3 From, To; public float Age; public bool Used, Down; }
         struct Bird { public GameObject Go; public Vector3 Pos, Speed; public float Age, Phase; public bool Used; }
 
@@ -149,11 +149,25 @@ namespace CM.Battle
             }
         }
 
-        /// Arrow or stone from one point to another. target = unit id, so a moving target is still hit; -1 = none.
-        public void Shoot(Vector3 from, Vector3 to, int target, bool stone)
+        /// Arrow, stone, bolt, thorn or boulder from one point to another. target = unit id, so a moving target is still hit; -1 = none.
+        /// Boulders, bolts and thorns are few and big, so they are models; arrows and small stones are drawn with the sparks.
+        readonly System.Collections.Generic.Stack<GameObject>[] ammo = { new System.Collections.Generic.Stack<GameObject>(), new System.Collections.Generic.Stack<GameObject>(), new System.Collections.Generic.Stack<GameObject>() };
+        static int Box(Missile kind) => kind == Missile.Boulder ? 0 : kind == Missile.Bolt ? 1 : kind == Missile.Thorn ? 2 : -1;
+        GameObject Take(Missile kind)
         {
+            int box = Box(kind);
+            if (box < 0) return null;
+            GameObject go = ammo[box].Count > 0 ? ammo[box].Pop() : field.S.Art.Create(box == 0 ? "prop.boulder" : box == 1 ? "prop.bolt" : "prop.thorn", field.Root);
+            go.SetActive(true);
+            return go;
+        }
+        void Lay(ref Shot s) { if (s.Go == null) return; s.Go.SetActive(false); ammo[Box(s.Kind)].Push(s.Go); s.Go = null; }
+
+        public void Shoot(Vector3 from, Vector3 to, int target, Missile kind)
+        {
+            Lay(ref shots[nextShot]);
             float way = Vector3.Distance(from, to);
-            shots[nextShot] = new Shot { From = from, To = to, Life = Mathf.Max(0.15f, way / 28f), High = way * 0.12f, Stone = stone, Target = target, Used = true };
+            shots[nextShot] = new Shot { From = from, To = to, Life = Mathf.Max(0.15f, way / 28f), High = way * (kind == Missile.Boulder ? 0.24f : kind == Missile.Bolt ? 0.05f : 0.12f), Kind = kind, Target = target, Used = true, Go = Take(kind) };
             nextShot = (nextShot + 1) % shots.Length;
         }
 
@@ -203,10 +217,22 @@ namespace CM.Battle
                 s.Age += dt;
                 if (s.Target >= 0 && field.Units.Centre(s.Target, out Vector3 now)) s.To = now;
                 float t = s.Age / s.Life;
-                if (t >= 1) { s.Used = false; continue; }
+                if (t >= 1)
+                {
+                    s.Used = false; Lay(ref s);
+                    if (s.Kind == Missile.Boulder) { Dust(s.To, 1.6f, 14, Paint.Dust); Burst(s.To, Paint.Stone, 12, 6, 0.2f, 0.9f, 12, 0, Mark.Solid); }
+                    continue;
+                }
                 Vector3 p = Way(s, t), q = Way(s, Mathf.Min(1, t + 0.06f));
                 Vector3 along = (q - p).normalized;
-                if (s.Stone) { air.Plane(p, right * 0.16f, up * 0.16f, new Color32(0x70, 0x68, 0x62, 255), Mark.Ring, 1, 0); continue; }
+                if (s.Go != null)
+                {
+                    Quaternion turn = along == Vector3.zero ? Quaternion.identity : Quaternion.LookRotation(along);
+                    if (s.Kind == Missile.Boulder) turn *= Quaternion.Euler(s.Age * 420, 0, 0);
+                    s.Go.transform.SetPositionAndRotation(p, turn);
+                    continue;
+                }
+                if (s.Kind == Missile.Stone) { air.Plane(p, right * 0.16f, up * 0.16f, new Color32(0x70, 0x68, 0x62, 255), Mark.Ring, 1, 0); continue; }
                 Vector3 side = Vector3.Cross(along, p - eyes).normalized * 0.05f;
                 air.Plane(p, side, along * 0.45f, Paint.Wood, Mark.Solid);
                 air.Plane(p - along * 0.4f, side * 2.2f, along * 0.1f, Paint.White, Mark.Solid);
@@ -282,6 +308,7 @@ namespace CM.Battle
         public void Clear()
         {
             System.Array.Clear(sparks, 0, sparks.Length);
+            for (int i = 0; i < shots.Length; i++) Lay(ref shots[i]);
             System.Array.Clear(shots, 0, shots.Length);
             System.Array.Clear(fadings, 0, fadings.Length);
             for (int i = 0; i < rocks.Length; i++) { if (rocks[i].Go != null) rocks[i].Go.SetActive(false); rocks[i].Used = false; }

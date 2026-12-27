@@ -1,5 +1,5 @@
-// The four races and their first campaign for the choice at the shrine (S10). Data only: a race becomes playable
-// when Playable is set to true and the simulation knows it. Names and words from docs/STORY_SCRIPT.md 1.2.
+// The four races and their first campaign for the choice at the shrine (S10). A race can be led when its first mission exists.
+// Names and words from docs/STORY_SCRIPT.md 1.2.
 using System.Collections.Generic;
 
 namespace CM.Core
@@ -7,8 +7,10 @@ namespace CM.Core
     public sealed class RaceInfo
     {
         public Race Race;
-        public string Name, Kind, People, Campaign, FirstValley;
-        public bool Playable;
+        public string Name, Kind, People, Campaign;
+        /// The first mission of its campaign is there. FirstValley = the land of that mission, null when there is none yet.
+        public bool Playable => MissionBook.Has(Peoples.MissionId(Race, 1));
+        public string FirstValley => Playable ? MissionBook.Of(Peoples.MissionId(Race, 1)).ValleyId : null;
         public string ClothHex, SignHex;      // colours of the banner
     }
 
@@ -19,7 +21,7 @@ namespace CM.Core
         public static readonly IReadOnlyList<RaceInfo> All = new[]
         {
             new RaceInfo { Race = Race.Hearthfolk, Name = "Hearthfolk", Kind = "Humans", People = "Balanced humans.",
-                Campaign = "The Last Light", FirstValley = "hearthmere", Playable = true, ClothHex = "#B4322E", SignHex = "#F2C14E" },
+                Campaign = "The Last Light", ClothHex = "#B4322E", SignHex = "#F2C14E" },
             new RaceInfo { Race = Race.Liraen, Name = "Liraen", Kind = "Forest elves", People = "Fast forest folk. Long-range archers, fragile melee.",
                 Campaign = "Roots of Sorrow", ClothHex = "#3E7A46", SignHex = "#D8E6A0" },
             new RaceInfo { Race = Race.Dorrim, Name = "Dorrim", Kind = "Mountain dwarves", People = "Tough and slow. Heavy armor, rich gold mining.",

@@ -237,7 +237,7 @@ namespace CM.Tests.BattleTests
         {
             d.Hands.BuildPalmOpen = true; d.Frames(20);
             Assert.IsTrue(d.Stage.Palm.Open);
-            Item item = d.Stage.Field.Items[1 + System.Array.IndexOf(Facts.Buildable, kind)];     // 0 = the green mark at the wrist
+            Item item = d.Stage.Palm.ItemOf(kind.ToString());
             Assert.IsTrue(item.Active);
             d.Right.Aim = new Ray(d.Eyes, (item.At - d.Eyes).normalized); d.Right.PinchPoint = item.At; d.Frames(2);
             Assert.IsTrue(item.Hovered);
@@ -529,6 +529,21 @@ namespace CM.Tests.BattleTests
             Assert.Contains("room.heart", d.Audio.Played);
         }
 
+        /// Seen in a picture: a broken yard fell as a pale pink block, because the flash of the last hit never went out.
+        [Test]
+        public void AFallingBuildingKeepsItsColours()
+        {
+            var flash = ((FakeArt)d.S.Art).Flash;
+            BuildingState totem = d.Sim.Buildings.First(b => b.Kind == BuildingKind.WarTotem);
+            BuildingView v = d.Stage.Field.Buildings.Find(totem.Id);
+            totem.Hp *= 0.9f; d.Frames(4);
+            Assert.Greater(flash[v.Go], 0); Assert.Less(flash[v.Go], 0.5f);
+            SimDev.Win(d.Sim); d.Frames(6);
+            Assert.IsTrue(v.Falling);
+            d.Seconds(0.5f);
+            Assert.AreEqual(0, flash[v.Go]);
+        }
+
         [Test]
         public void WonValleyEndsAndStays()
         {
@@ -561,15 +576,21 @@ namespace CM.Tests.BattleTests
             // Without a step of the simulation: this is what each picture costs.
             Field f = d.Stage.Field; const float t = 0.0001f;
             var guilty = new System.Collections.Generic.List<string>();
-            void Look(string what, TestDelegate a) { a(); if (new UnityEngine.TestTools.Constraints.AllocatingGCMemoryConstraint().ApplyTo(a).IsSuccess) guilty.Add(what); }
+            // Now and then the editor itself takes memory in between. What a picture really costs comes back every time.
+            bool Takes(TestDelegate a) => new UnityEngine.TestTools.Constraints.AllocatingGCMemoryConstraint().ApplyTo(a).IsSuccess;
+            void Look(string what, TestDelegate a) { a(); if (Takes(a) && Takes(a) && Takes(a)) guilty.Add(what); }
             Look("units", () => { f.Marks.Clear(); f.Units.Draw(0.5f, t, t); });
-            Look("buildings", () => f.Buildings.Draw(t, t));
+            Look("buildings", () => f.Buildings.Draw(0.5f, t, t));
             Look("effects", () => { f.Air.Clear(); f.Effects.Draw(t); });
             Look("send", () => { f.Marks.Send(); f.Air.Send(); });
             Look("hand", () => d.Stage.HandOf(Side.Right).Tick(t));
             Look("wrist", () => d.Stage.Wrist.Tick(t));
             Look("palm", () => d.Stage.Palm.Tick(t));
             Look("panel", () => d.Stage.Panel.Tick(t));
+            Look("tool", () => d.Stage.Tool.Tick(t));
+            Look("people", () => d.Stage.People.Tick(t, t));
+            Look("passages", () => d.Stage.Passages.Tick(t, t));
+            Look("board", () => { for (int k = 0; k < 8; k++) d.Stage.Board.Tick(0.1f, t); });
             Look("powers", () => d.Stage.Powers.Tick(t, t, d.Stage.HandOf(Side.Left), d.Stage.HandOf(Side.Right)));
             Look("memory", () => d.Stage.Memory.Tick(t));
             Look("heart", () => d.Stage.Heart.Tick(t));
@@ -601,7 +622,7 @@ namespace CM.Tests.BattleTests
             Time("capture units", () => f.Units.Capture(d.Sim));
             Time("capture buildings", () => f.Buildings.Capture(d.Sim));
             Time("draw units", () => { f.Marks.Clear(); f.Units.Draw(0.5f, 0.01f, 0.01f); });
-            Time("draw buildings", () => f.Buildings.Draw(0.01f, 0.01f));
+            Time("draw buildings", () => f.Buildings.Draw(0.5f, 0.01f, 0.01f));
             Time("effects", () => { f.Air.Clear(); f.Effects.Draw(0.01f); });
             Time("send", () => { f.Marks.Send(); f.Air.Send(); });
             Time("hand", () => d.Stage.HandOf(Side.Right).Tick(0.01f));

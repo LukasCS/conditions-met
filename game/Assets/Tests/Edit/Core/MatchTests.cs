@@ -68,6 +68,8 @@ namespace CM.Tests.CoreTests
             int IEqualityComparer<object>.GetHashCode(object o) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
         }
 
+        internal static void SameState(ISim a, ISim b) => Same(a, b, "sim", new HashSet<object>(Ref.One));
+
         // Compares every field, also hidden ones, and finds objects that both share. So a field that is added later and
         // forgotten in Copy makes this test fail. The land and working memory are left out on purpose.
         static void Same(object a, object b, string path, HashSet<object> done)
@@ -76,7 +78,7 @@ namespace CM.Tests.CoreTests
             var type = a.GetType();
             Assert.AreEqual(type, b.GetType(), path);
             if (type.IsPrimitive || type.IsEnum || type == typeof(string)) { Assert.AreEqual(a, b, path); return; }
-            if (a is ValleyMap || a is ValleyData) return;
+            if (a is ValleyMap || a is ValleyData || a is MissionData) return;
             if (!type.IsValueType)
             {
                 if (!done.Add(a)) return;

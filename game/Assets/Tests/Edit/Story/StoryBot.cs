@@ -111,7 +111,7 @@ namespace CM.Tests.StoryTests
         }
 
         /// Does everything a player does in this scene. False = it did not end.
-        public bool Play(IStage stage, int gift = 1)
+        public bool Play(IStage stage, int gift = 1, string choice = null)
         {
             Enter(stage);
             switch (stage.Id)
@@ -127,9 +127,13 @@ namespace CM.Tests.StoryTests
                     DrawLine(new Vector2(36, 110), new Vector2(46, 118));
                     break;
                 case StageIds.Gifts: Take("gift." + gift, 1.7f); break;
-                case StageIds.Race: Take("race.hearthfolk", 1.2f); break;
+                case StageIds.Race: Take("race." + (choice ?? "hearthfolk"), 1.2f); break;
                 case StageIds.AboveTheWorld: Take("above.village"); break;
                 case StageIds.End: Take("end.rest"); break;
+                case StageIds.Title: Take("title." + choice, choice == "begin" ? 1.7f : 0.6f); break;
+                case StageIds.Missions: if (choice != "back") { Take("campaign." + choice.Split('.')[0], 0.9f); Take("mission." + choice, 0.9f); } else Take("mission.back", 0.5f); break;
+                case StageIds.Between: Take("between." + choice, 0.6f); break;
+                case StoryStages.Won: Take("won.on", 0.6f); break;
             }
             return Until(() => stage.Done, 90) >= 0;
         }

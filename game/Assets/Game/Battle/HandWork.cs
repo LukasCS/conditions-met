@@ -9,7 +9,7 @@ namespace CM.Battle
 {
     internal sealed class HandWork
     {
-        internal enum Doing { Nothing, Holding, Drawing, Sweeping, Busy }
+        internal enum Doing { Nothing, Holding, Drawing, Sweeping, Busy, Leading }
 
         public const float LostSeconds = 0.05f, PointEvery = 2f, SweepRadius = 0.1f, TwoHands = 0.35f;     // real s, world m, real m, real s
         const float ClosedWay = 5f, ShortWay = 3f;
@@ -24,10 +24,16 @@ namespace CM.Battle
 
         public Doing State { get; private set; }
         public UnitView Held => held;
+        public V2 LiftedAt => liftedAt;
+        /// Asked while somebody hangs at the hand: true = he was thrown (Gorrak).
+        public System.Func<Side, UnitView, V2, bool> Throws;
+        public Passages Passages;
         public IReadOnlyList<V2> Way => way;
         public HandWork Other;
         /// Set by the building palm and the panels while they use this hand.
         public bool TakenByMenu;
+        /// The finger of this hand draws a tunnel. A quick push may still become wind.
+        public bool Digs;
         /// While healing is chosen a flat palm heals and does not select.
         public bool NoSweep;
         // For the tutorial: what was done, counted.
@@ -88,6 +94,7 @@ namespace CM.Battle
                 case Doing.Holding: TickHolding(hand, dt); return;
                 case Doing.Drawing: TickDrawing(hand, dt); return;
                 case Doing.Sweeping: TickSweeping(hand); return;
+                case Doing.Leading: TickLeading(hand); return;
             }
 
             if (Sweep) { Begin(Doing.Sweeping); SetHover(default); TickSweeping(hand); return; }
@@ -111,7 +118,9 @@ namespace CM.Battle
             if (m.Building != null && m.Building.Team == Team.Player && !m.Building.Falling)
             {
                 field.S.Audio.Play("ui.pick", hand.PinchPoint, 0.6f);
-                OpenBuilding?.Invoke(m.Building, side);
+                if (m.Building.Role == BuildingRole.Gate && m.Building.Finished) field.Order(new Command { Type = CommandType.ToggleGate, Target = m.Building.Id }, side);
+                else if (m.Building.Finished && Facts.Walks(m.Building.Kind)) { led = m.Building; State = Doing.Leading; }
+                else OpenBuilding?.Invoke(m.Building, side);
                 return;
             }
             if (field.Selected.Count > 0 && (m.OnGround || m.Enemy)) StartWay(m);
@@ -146,10 +155,11 @@ namespace CM.Battle
             bool gone = !held.Alive || refusedNow || holdAge > 0.3f && held.Activity != Activity.Held;
             if (gone) { field.Units.LetGo(held); End(); return; }
             field.Units.Hold(held, side, hand.PinchPoint);
+            if (Throws != null && Throws(side, held, liftedAt)) { field.Units.LetGo(held, null, 0.7f); End(); return; }
 
             Meant m = finder.Find(hand, true);
             SetHover(m);
-            Job(held, m, out V2 at, out int target, out string text, out Color32 color, out bool good);
+            Job(held, m, out V2 at, out int target, out string text, out Color32 color, out bool good, out PassageState way);
             bool some = !m.Nothing;
             if (some)
             {
@@ -164,8 +174,9 @@ namespace CM.Battle
             if (hand.PinchHeld) return;
             if (!hand.PinchUp) { PutBack(); return; }          // the hand was lost, nobody opened it
             // Open fingers: down it goes. Without a place under the hand it goes back to where it was.
-            if (!some) { at = liftedAt; target = 0; }
+            if (!some) { at = liftedAt; target = 0; way = null; }
             field.Order(new Command { Type = CommandType.Drop, Units = new[] { held.Id }, Point = at, Target = target }, side);
+            if (way != null) field.Order(new Command { Type = CommandType.UsePassage, Units = new[] { held.Id }, Target = way.Id, Point = at }, side);
             field.Units.LetGo(held, target == 0 && m.Building == null ? field.S.World.ToWorld(at) : (Vector3?)null);
             field.S.Audio.Play("ui.drop", field.S.World.ToWorld(at));
             if (some && good && target != 0) { field.S.Audio.Play("unit.job", field.S.World.ToWorld(at)); if (m.Node != null && m.Node.Kind == ResourceKind.Wood) DropsOnWood++; }
@@ -175,10 +186,10 @@ namespace CM.Battle
         }
 
         /// What this unit would do here.
-        void Job(UnitView unit, in Meant m, out V2 at, out int target, out string text, out Color32 color, out bool good)
+        void Job(UnitView unit, in Meant m, out V2 at, out int target, out string text, out Color32 color, out bool good, out PassageState way)
         {
-            at = m.Point; target = 0; text = ""; color = Paint.Gold; good = true;
-            bool villager = unit.Kind == UnitKind.Villager;
+            at = m.Point; target = 0; text = ""; color = Paint.Gold; good = true; way = null;
+            bool villager = Facts.Worker(unit.Kind);
             if (m.Enemy)
             {
                 target = m.Target; text = villager ? "Fight" : "Attack"; color = Paint.Red;
@@ -189,12 +200,19 @@ namespace CM.Battle
             {
                 BuildingView b = m.Building;
                 at = b.Pos; target = b.Id;
-                bool drop = b.Kind == BuildingKind.Hall || b.Kind == BuildingKind.Storehouse;
+                bool drop = Rules.Of(b.Kind).DropPoint;
                 if (villager && !b.Finished) text = "Build";
                 else if (villager && b.Hp < b.MaxHp - 0.5f) text = "Repair";
-                else if (villager && b.Kind == BuildingKind.Farm) text = "Farm";
+                else if (villager && b.Role == BuildingRole.Farm && Facts.RaceOf(b.Kind) != Race.Dorrim) text = b.Kind == BuildingKind.Farm ? "Farm" : Facts.NameOf(b.Kind);
                 else if (villager && drop && unit.CarryAmount > 0) text = "Bring home";
                 else { text = "Not here"; color = Paint.Grey; good = false; }
+                return;
+            }
+            if (m.OnGround && (way = Passages?.At(m.Point)) != null)
+            {
+                if (way.Progress < 1) { way = null; text = "Not dug yet"; color = Paint.Grey; good = false; return; }
+                Passages.Hovered = way.Id;
+                at = (way.A - m.Point).Length < (way.B - m.Point).Length ? way.A : way.B; text = "Through"; color = Paint.Copper;
                 return;
             }
             if (m.Node != null)
@@ -203,7 +221,7 @@ namespace CM.Battle
                 if (villager)
                 {
                     target = m.Node.Id; color = Paint.Of(m.Node.Kind);
-                    text = m.Node.Kind == ResourceKind.Wood ? "Wood" : m.Node.Kind == ResourceKind.Gold ? "Gold" : "Food";
+                    text = Facts.NameOf(m.Node.Kind);
                 }
                 else if (m.OnGround) at = m.Point;
                 return;
@@ -229,7 +247,7 @@ namespace CM.Battle
 
         void End()
         {
-            State = Doing.Nothing; held = null; way.Clear();
+            State = Doing.Nothing; held = null; led = null; way.Clear();
             dropText.Show(false);
         }
 
@@ -266,7 +284,7 @@ namespace CM.Battle
             for (int i = 0; i < all.Count; i++)
             {
                 UnitView v = all[i];
-                if (v.Selected || !v.Alive || v.Held || v.Team != Team.Player) continue;
+                if (v.Selected || !v.There || v.Team != Team.Player || Facts.Alone(v.Kind)) continue;
                 if ((field.S.World.ToSim(v.Now) - at).Length > radius + 0.4f) continue;
                 Add(v);
             }
@@ -283,7 +301,7 @@ namespace CM.Battle
             if (soldier && !haveSoldiers) ClearSelection(false);
             v.Selected = true; field.Selected.Add(v.Id);
             Sweeps++;
-            field.S.Audio.Play(field.Selected.Count == 1 ? "unit.hello" : "ui.hover", v.Shown, 0.7f);
+            field.S.Audio.Play(field.Selected.Count == 1 ? SoundIds.Hello(Facts.RaceOf(v.Kind)) : "ui.hover", v.Shown, 0.7f);
             Hand.Pulse(0.25f, 0.03f);
         }
 
@@ -329,13 +347,52 @@ namespace CM.Battle
                 field.S.Audio.Play("ui.path", hand.PinchPoint, 0.25f);
             }
             float total = Length();
+            PassageState mouth = m.Enemy || !m.OnGround ? null : Passages?.At(m.Point);
+            if (mouth != null && mouth.Progress < 1) mouth = null;
+            BuildingView door = mouth == null && !m.Enemy && field.Race == Race.Dorrim && m.Building != null && m.Building.Finished && total > ShortWay ? m.Building : null;
+            if (mouth != null) Passages.Hovered = mouth.Id;
             bool loop = !m.Enemy && total > 16 && (wayEnd - way[0]).Length < ClosedWay;
-            DrawWay(m.Enemy ? Paint.Red : loop ? Paint.Heal : Paint.Gold, loop);
+            DrawWay(m.Enemy ? Paint.Red : mouth != null || door != null ? Paint.Copper : loop ? Paint.Heal : Paint.Gold, loop);
 
             if (hand.PinchHeld) return;
             if (!hand.PinchUp) { End(); return; }
-            Send(m, total, loop);
+            if (mouth != null || door != null) Through(mouth != null ? mouth.Id : door.Id); else Send(m, total, loop);
             End();
+        }
+
+        /// Into the tunnel, or to a building of the Dorrim: all of them are joined below.
+        void Through(int target)
+        {
+            if (field.Selected.Count == 0) return;
+            field.Order(new Command { Type = CommandType.UsePassage, Units = field.Selected.ToArray(), Target = target, Point = wayEnd }, side);
+            field.Ordered = true; Ways++;
+            field.S.Audio.Play("unit.job", field.S.World.ToWorld(wayEnd));
+            field.Effects.Fade(wayEnd, 1.6f, 0.7f, Paint.Copper.With(0.95f), Mark.Ring, 3, 0.5f);
+            Hand.Pulse(0.5f, 0.08f);
+        }
+
+        // ---- a building that can walk is shown its way ----
+
+        BuildingView led;
+        void TickLeading(IHand hand)
+        {
+            if (led == null || led.Falling) { End(); return; }
+            Meant m = finder.Find(hand, true);
+            bool far = m.OnGround && (m.Point - led.Pos).Length > led.Size * 0.8f;
+            if (far)
+            {
+                field.Marks.LineOnGround(led.Pos, m.Point, Mathf.Clamp(0.014f * field.Scale, 0.35f, 1.4f), -field.Clock * 3, Paint.Leaf.With(0.9f), 0.4f);
+                field.Marks.OnGround(m.Point, led.Size * 0.6f, Paint.Leaf.With(0.7f + 0.2f * Mathf.Sin(field.Clock * 6)), Mark.Ring, 1, 0.9f, 0.5f);
+            }
+            if (hand.PinchHeld) return;
+            BuildingView b = led;
+            bool opened = hand.PinchUp;
+            End();
+            if (!opened) return;
+            if (!far) { OpenBuilding?.Invoke(b, side); return; }
+            field.Order(new Command { Type = CommandType.MoveBuilding, Target = b.Id, Point = m.Point }, side);
+            field.S.Audio.Play("unit.job", field.S.World.ToWorld(m.Point));
+            hand.Pulse(0.5f, 0.08f);
         }
 
         /// The line is full: every second point goes, so a long way still fits into 32 points.

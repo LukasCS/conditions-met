@@ -56,6 +56,7 @@ namespace CM.Player
             float index = HandMath.Curl(j, 0), middle = HandMath.Curl(j, 1), ring = HandMath.Curl(j, 2), little = HandMath.Curl(j, 3);
             f.Fist = fist[(int)side] = HandMath.IsFist(fist[(int)side], index, middle, ring, little);
             f.Flat = HandMath.IsFlat(index, middle, ring, little);
+            f.Finger = !f.Fist && index <= HandTuning.FingerCurl && Mathf.Min(middle, Mathf.Min(ring, little)) >= HandTuning.FingerOthers;
             Vector3 thumbTip = j[(int)HandJoint.ThumbTip].position, indexTip = j[(int)HandJoint.IndexTip].position;
             f.Pinch = f.Fist ? 0 : HandMath.PinchStrength(thumbTip, indexTip);
             f.PinchPoint = (thumbTip + indexTip) * 0.5f;

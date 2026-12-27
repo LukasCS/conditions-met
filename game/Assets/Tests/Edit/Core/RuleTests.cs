@@ -67,7 +67,7 @@ namespace CM.Tests.CoreTests
         [Test]
         public void EveryKindIsGatheredAtItsSpeed([Values] ResourceKind kind)
         {
-            if (kind == ResourceKind.None) return;
+            if (kind == ResourceKind.None || kind == ResourceKind.Stone) return;      // no stone in Hearthmere: SecondBuildTests
             var s = T.Sim();
             int v = T.First(s, UnitKind.Villager).Id;
             T.Order(s, CommandType.WorkAt, v, T.Node(s, kind, new V2(60, 60)).Id);
@@ -174,6 +174,11 @@ namespace CM.Tests.CoreTests
             Expect(RefuseReason.PopulationFull, a, new Command { Type = CommandType.Train, Unit = UnitKind.Villager, Target = 0 }.Also(c => { a.Player.Food = 999; SimDev.Spawn(a, UnitKind.Swordsman, Team.Player, new V2(75, 75)); c.Target = hall; c.Type = CommandType.CancelTrain; }).Also(c => { T.Try(a, c); c.Type = CommandType.Train; }));
             T.Lift(a, man);
             Expect(RefuseReason.TooCloseToEnemy, a, new Command { Type = CommandType.Drop, Units = new[] { man }, Point = new V2(180, 196) });
+
+            Expect(RefuseReason.NotThisPeople, a, new Command { Type = CommandType.Build, Building = BuildingKind.Nest, Point = new V2(80, 60) });
+            a.Player.Age = 4; a.Player.Food = a.Player.Wood = a.Player.Gold = 5000; a.Player.Stone = 0;
+            Expect(RefuseReason.NotEnoughStone, a, new Command { Type = CommandType.Build, Building = BuildingKind.Wall, Point = new V2(80, 60) });
+            Expect(RefuseReason.NotReady, SimFactory.Create(new MatchSetup { Race = Race.Dorrim }), new Command { Type = CommandType.StampBuilding, Point = new V2(80, 60) });
 
             foreach (RefuseReason r in Enum.GetValues(typeof(RefuseReason))) Assert.Contains(r, new List<RefuseReason>(seen));
         }

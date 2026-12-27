@@ -28,6 +28,7 @@ namespace CM.Core
         {
             V2 p = U[i].Pos;
             Team team = U[i].Team;
+            if (team == Team.Neutral) return -1;
             bool melee = Rules.Of(U[i].Kind).Range <= 0;
             int own = UnitSlot(M[i].Enemy), best = -1;
             float bestScore = float.MaxValue;
@@ -37,13 +38,14 @@ namespace CM.Core
                 for (int x = x0; x <= x1; x++)
                     for (int j = gridHead[z * G + x]; j >= 0; j = gridNext[j])
                     {
-                        if (U[j].Team == team || !CanBeHit(j)) continue;
+                        if (U[j].Team == team || U[j].Team == Team.Neutral || !CanBeHit(j)) continue;
                         float d = (U[j].Pos - p).Length;
+                        if (U[j].Hidden && d > Rules.SpotRadius) continue;
                         if (d > radius || (U[j].Pos - leashFrom).Length > leash) continue;
                         float score = d;
                         if (melee)
                         {
-                            int room = U[j].Kind == UnitKind.Troll ? 7 : 3, others = attackers[j] - (j == own ? 1 : 0);
+                            int room = Rules.Of(U[j].Kind).Class == UnitClass.Giant ? 7 : 3, others = attackers[j] - (j == own ? 1 : 0);
                             if (others > room) score += (others - room) * 2.5f;
                         }
                         if (j == own) score -= 1.5f;      // does not change the target all the time
@@ -54,18 +56,39 @@ namespace CM.Core
             return best;
         }
 
-        int FindEnemyBuilding(int i, float radius)
+        /// walls = only walls and gates, otherwise everything but them: nobody breaks a whole wall because it is there.
+        int FindEnemyBuilding(int i, float radius, bool walls = false)
         {
             int best = -1;
             float bestD = radius;
             for (int b = 0; b < BM.Length; b++)
             {
-                if (!BM[b].Used || B[b].Team == U[i].Team) continue;
+                if (!BM[b].Used || B[b].Team == U[i].Team || B[b].Team == Team.Neutral) continue;
+                BuildingRole role = Rules.Of(B[b].Kind).Role;
+                if ((role == BuildingRole.Wall || role == BuildingRole.Gate) != walls) continue;
                 float d = Gap(U[i].Pos, b);
                 if (d >= bestD) continue;
                 bestD = d; best = b;
             }
             return best;
+        }
+
+        /// The piece of a wall that stands on the way of this unit, a few steps before it. -1 = none.
+        int WallInWay(int i)
+        {
+            if (M[i].WantCell == 0 || FindEnemyBuilding(i, 6, true) < 0) return -1;
+            int goal = Ground.Building[M[i].WantCell] != 0 ? M[i].WantCell : Ground.NearestOpen(M[i].WantCell), c = Ground.CellOf(U[i].Pos);
+            int f = Ground.Field(goal, U[i].Team == Team.Enemy ? Ground.Raider : Ground.Breaking, tick);
+            for (int k = 0; k < 4 && f >= 0; k++)
+            {
+                c = Ground.Down(f, c);
+                if (c < 0) return -1;
+                int b = Ground.Building[c] - 1;
+                if (b < 0 || Ground.Shut[c] == 0) continue;
+                BuildingRole role = Rules.Of(B[b].Kind).Role;
+                return B[b].Team != U[i].Team && (role == BuildingRole.Wall || role == BuildingRole.Gate) ? b : -1;
+            }
+            return -1;
         }
 
         /// Distance from a point to the wall of a building, 0 inside.
@@ -97,7 +120,7 @@ namespace CM.Core
                 ref UnitMind m = ref M[i];
                 m.Wants = false; m.Working = Working.No; m.Moved = false;
                 if (m.NoLift > 0) m.NoLift -= Dt;
-                if (U[i].Hp <= 0 || U[i].Activity == Activity.Held) continue;
+                if (U[i].Hp <= 0 || U[i].Activity == Activity.Held || U[i].Below || U[i].Height > 0) continue;
                 if (m.PushSteps > 0) continue;
                 if (m.Stun > 0) { m.Stun -= Dt; continue; }
                 if (m.Landing > 0) { m.Landing -= Dt; continue; }
@@ -126,8 +149,15 @@ namespace CM.Core
                 if ((u.Pos - m.Goal).Length < 6) { m.Used = false; units.Remove(u); }      // gone beyond the hills
                 return;
             }
-            if (u.Kind != UnitKind.Villager || m.Job == Job.Attack) { if (Fighting(i, ref m)) return; }
-            else if (m.LastHitBy != 0 && m.Job != Job.Flee && m.LastHitTick >= tick - 1)
+            if (m.Job == Job.Leave)
+            {
+                WantPlace(ref m, m.Goal, m.GroupGoal);
+                if ((u.Pos - m.Goal).Length < 4) { Emit(SimEventType.UnitLeft, u.Id, (int)u.Kind, u.Pos); m.Used = false; units.Remove(u); }
+                return;
+            }
+            bool worker = Worker(u.Kind);
+            if (!worker || m.Job == Job.Attack) { if (Fights(u.Kind) && Fighting(i, ref m)) return; }
+            else if (u.Team == Team.Player && m.LastHitBy != 0 && m.Job != Job.Flee && m.LastHitTick >= tick - 1)
             {
                 m.LastHitBy = 0;
                 m.SavedJob = m.Job == Job.Build || m.Job == Job.Gather ? m.Job : Job.None; m.SavedTarget = m.Target;
@@ -138,9 +168,15 @@ namespace CM.Core
             {
                 case Job.None:
                     // back to the place it guards
-                    if (u.Kind != UnitKind.Villager && (u.Pos - m.Post).Length > 3 && m.Stuck < 2) WantPlace(ref m, m.Post, m.Post);
+                    if (!worker && (u.Pos - m.Post).Length > 3 && m.Stuck < 2) WantPlace(ref m, m.Post, m.Post);
+                    else if (!Fights(u.Kind)) FindOwnWork(i);
                     break;
 
+                case Job.Follow: DecideFollow(i, ref m); break;
+                case Job.Haul: DecideHaul(i, ref m); break;
+                case Job.Graze: DecideGraze(i, ref m); break;
+
+                case Job.March:
                 case Job.Move:
                 case Job.AttackMove:
                 case Job.Path:
@@ -184,14 +220,15 @@ namespace CM.Core
 
                 case Job.Raid:
                 {
-                    var crossing = valley.Crossings[(int)m.Way];
+                    Circle crossing = (int)m.Way < valley.Crossings.Length ? valley.Crossings[(int)m.Way] : default;
+                    if (m.Stage == 0 && valley.Crossings.Length == 0) m.Stage = 1;
                     if (m.Stage == 0)
                     {
                         if (crossing.DistanceTo(u.Pos.X, u.Pos.Z) < crossing.R || crossing.DistanceTo(u.Pos.X, u.Pos.Z) < crossing.R + 5 && m.Stuck > 1) m.Stage = 1;
                         else { WantPlace(ref m, crossing.Centre, crossing.Centre); break; }
                     }
                     int hall = BuildingSlot(hallId);
-                    if (hall >= 0) WantBuilding(i, ref m, hall);
+                    if (hall >= 0) WantBuilding(i, ref m, hall); else if ((u.Pos - mission.Home).Length > 3) WantPlace(ref m, mission.Home, mission.Home);
                     break;
                 }
 
@@ -210,6 +247,10 @@ namespace CM.Core
             bool order = m.Job == Job.Attack;
             if (m.Job == Job.Move) { m.Enemy = 0; return false; }
             if (order) m.Enemy = m.Target;
+            // An order to attack something behind a wall: first the wall.
+            if (m.Blocker != 0 && BuildingSlot(m.Blocker) < 0) m.Blocker = 0;
+            if (order && m.Blocker == 0 && m.Stuck > 1.5f && WallInWay(i) is int wall && wall >= 0 && B[wall].Id != m.Target) m.Blocker = B[wall].Id;
+            if (order && m.Blocker != 0) m.Enemy = m.Blocker;
 
             int e = UnitSlot(m.Enemy), b = e >= 0 ? -1 : BuildingSlot(m.Enemy);
             bool valid = e >= 0 ? CanBeHit(e) && U[e].Team != u.Team : b >= 0;
@@ -217,11 +258,11 @@ namespace CM.Core
 
             if (!order && (!valid || (tick + i) % 5 == 0))
             {
-                bool player = u.Team == Team.Player, raid = m.Job == Job.Raid, guard = m.Job == Job.Guard;
-                float radius = raid ? Rules.RaidUnitRadius : Math.Max(Rules.SeeRadius, Rules.Of(u.Kind).Range), leash = guard ? Rules.GuardRadius : m.Job == Job.None ? Rules.ChaseRadius : 60;
-                V2 from = guard ? valley.Totem : m.Job == Job.None ? m.Post : u.Pos;
-                int found = FindEnemy(i, radius, from, leash);
-                if (found < 0 && m.LastHitBy != 0)      // shot at from farther away
+                bool player = u.Team == Team.Player, raid = m.Job == Job.Raid, guard = m.Job == Job.Guard, follow = m.Job == Job.Follow, machine = IsMachine(u.Kind);
+                float radius = raid ? Rules.RaidUnitRadius : Math.Max(Rules.SeeRadius, Rules.Of(u.Kind).Range), leash = guard ? Rules.GuardRadius : follow ? Rules.BannerLeash : m.Job == Job.None ? Rules.ChaseRadius : 60;
+                V2 from = guard || follow ? m.GroupGoal : m.Job == Job.None ? m.Post : u.Pos;
+                int found = machine ? -1 : FindEnemy(i, radius, from, leash);      // machines look only for walls and houses
+                if (found < 0 && m.LastHitBy != 0 && !machine)      // shot at from farther away
                 {
                     int a = UnitSlot(m.LastHitBy);
                     if (a >= 0 && CanBeHit(a) && tick - m.LastHitTick < 100 && (U[a].Pos - from).Length <= leash && (U[a].Pos - u.Pos).Length < 24
@@ -230,7 +271,9 @@ namespace CM.Core
                 if (found >= 0) { m.Enemy = U[found].Id; e = found; b = -1; }
                 else
                 {
-                    int h = raid ? FindEnemyBuilding(i, Rules.RaidBuildingRadius) : player ? FindEnemyBuilding(i, m.Job == Job.None ? 6 : 10) : -1;
+                    float far = machine ? Rules.Of(u.Kind).Range : 0;
+                    int h = raid || m.Job == Job.March && !player ? FindEnemyBuilding(i, Math.Max(far, Rules.RaidBuildingRadius)) : player ? FindEnemyBuilding(i, Math.Max(far, m.Job == Job.None ? 6 : 10)) : -1;
+                    if (h < 0) h = machine ? FindEnemyBuilding(i, far, true) : raid || player || m.Job == Job.March ? WallInWay(i) : -1;
                     if (h >= 0 && b >= 0 && Gap(u.Pos, b) < Gap(u.Pos, h) + 2) h = b;      // stays with the wall it is breaking
                     m.Enemy = h >= 0 ? B[h].Id : 0; e = -1; b = h;
                 }
@@ -262,7 +305,7 @@ namespace CM.Core
         {
             for (int i = 0; i < M.Length; i++)
             {
-                if (!M[i].Used || U[i].Hp <= 0 || U[i].Activity == Activity.Held) continue;
+                if (!M[i].Used || U[i].Hp <= 0 || U[i].Activity == Activity.Held || U[i].Below || U[i].Height > 0) continue;
                 ref UnitMind m = ref M[i];
                 var u = U[i];
                 if (m.PushSteps > 0) { Pushed(i, ref m); continue; }
@@ -307,7 +350,9 @@ namespace CM.Core
             if (!Ground.LineOpen(p, m.Want))
             {
                 int goal = Ground.Building[m.WantCell] != 0 ? m.WantCell : Ground.NearestOpen(m.WantCell);
-                int f = Ground.Field(goal, U[i].Team == Team.Enemy, tick);
+                bool enemy = U[i].Team == Team.Enemy;
+                int f = Ground.Field(goal, enemy ? Ground.Raider : Ground.Own, tick);
+                if (!enemy && f >= 0 && Ground.Distance(f, cell) == Ground.Far) f = Ground.Field(goal, Ground.Breaking, tick);      // behind walls: as far as the wall
                 m.NextLeft = f < 0 ? 1 : m.NextLeft;
                 if (f < 0 || Ground.Distance(f, cell) == Ground.Far) { m.Next = p; return false; }
                 int c = cell, best = -1;
@@ -341,7 +386,7 @@ namespace CM.Core
                         float dx = p.X - U[j].Pos.X, dz = p.Z - U[j].Pos.Z, room = rule.Radius + Rules.Of(U[j].Kind).Radius, d2 = dx * dx + dz * dz;
                         if (d2 >= room * room || !CanBeHit(j)) continue;
                         // Villagers squeeze past each other, otherwise a busy storehouse becomes a wall.
-                        if (U[i].Kind == UnitKind.Villager && U[j].Kind == UnitKind.Villager) { room *= 0.6f; if (d2 >= room * room) continue; }
+                        if (Worker(U[i].Kind) && Worker(U[j].Kind)) { room *= 0.6f; if (d2 >= room * room) continue; }
                         float d = (float)Math.Sqrt(d2);
                         if (d < 0.01f) { double a = i * 2.399; dx = (float)Math.Cos(a); dz = (float)Math.Sin(a); d = 1; d2 = 0; }
                         float over = room - (d2 == 0 ? 0 : d), k = over * (M[j].Working != Working.No ? 0.7f : 0.45f) / d;
@@ -371,7 +416,7 @@ namespace CM.Core
             return length > most ? new V2(ax * most / length, az * most / length) : new V2(ax, az);
         }
 
-        internal static float NodeRadius(ResourceKind kind) => kind == ResourceKind.Gold ? 1.3f : kind == ResourceKind.Wood ? 0.4f : 0.7f;
+        internal static float NodeRadius(ResourceKind kind) => kind == ResourceKind.Gold || kind == ResourceKind.Stone ? 1.3f : kind == ResourceKind.Wood ? 0.4f : 0.7f;
 
         V2 Slide(V2 from, V2 to)
         {

@@ -18,7 +18,9 @@ namespace CM.Battle
     {
         public Services S;
         public IHandGestures Gestures;           // null when the hands do not have them
+        public IPeopleHands People;              // null when the hands do not have them
         public IValleyMood Mood;                 // null when the world does not have it
+        public IArtMotion Motion;                // null when the models can not do it
         public ISim Sim;
         public Transform Root;                   // things in the valley, world metres
         public Transform AtRig;                  // things at the player, real metres
@@ -27,6 +29,7 @@ namespace CM.Battle
         public readonly List<Item> Items = new List<Item>();
         public readonly List<int> Selected = new List<int>();
         public bool Ordered;                     // the selected group already has an order
+        public bool Halted;                      // the menu is open: the war stands still
         public float Clock;                      // real seconds since the start, for things that pulse
         public Vector3 WindNow;
 
@@ -38,6 +41,7 @@ namespace CM.Battle
         public Side Off => S.Settings.LeftHanded ? Side.Right : Side.Left;
         public float Scale => S.Rig.Scale;
         public Vector3 Eyes => S.Rig.Head.position;
+        public Race Race => Sim.Setup.Race;
         public IHand Hand(Side side) => side == Side.Left ? S.Hands.Left : S.Hands.Right;
 
         /// The only way in which the battle changes the war.
@@ -63,16 +67,23 @@ namespace CM.Battle
 
         public ResourceKind KindOfNode(int id) { NodeState n = Node(id); return n == null ? ResourceKind.Food : n.Kind; }
 
-        public bool Affords(UnitKind kind) => Afford(Sim.CostOf(kind, ResourceKind.Food), Sim.CostOf(kind, ResourceKind.Wood), Sim.CostOf(kind, ResourceKind.Gold));
-        public bool Affords(BuildingKind kind) => Afford(Sim.CostOf(kind, ResourceKind.Food), Sim.CostOf(kind, ResourceKind.Wood), Sim.CostOf(kind, ResourceKind.Gold));
-        bool Afford(int food, int wood, int gold) => Sim.Player.Food >= food && Sim.Player.Wood >= wood && Sim.Player.Gold >= gold;
+        public bool Affords(UnitKind kind) => Lacks(kind) == RefuseReason.None;
+        public bool Affords(BuildingKind kind) => Lacks(kind) == RefuseReason.None;
+        public RefuseReason Lacks(UnitKind kind) => Lacks(Sim.CostOf(kind, ResourceKind.Food), Sim.CostOf(kind, ResourceKind.Wood), Sim.CostOf(kind, ResourceKind.Gold), Sim.CostOf(kind, ResourceKind.Stone));
+        /// What is missing for it, in the order in which the simulation asks. None = it can be paid.
+        public RefuseReason Lacks(BuildingKind kind) => Lacks(Sim.CostOf(kind, ResourceKind.Food), Sim.CostOf(kind, ResourceKind.Wood), Sim.CostOf(kind, ResourceKind.Gold), Sim.CostOf(kind, ResourceKind.Stone));
+        RefuseReason Lacks(int food, int wood, int gold, int stone) => Sim.Player.Food < food ? RefuseReason.NotEnoughFood : Sim.Player.Wood < wood ? RefuseReason.NotEnoughWood
+            : Sim.Player.Gold < gold ? RefuseReason.NotEnoughGold : Sim.Player.Stone < stone ? RefuseReason.NotEnoughStone : RefuseReason.None;
 
-        public static string Price(int food, int wood, int gold)
+        public string Price(UnitKind k) => Price(Sim.CostOf(k, ResourceKind.Food), Sim.CostOf(k, ResourceKind.Wood), Sim.CostOf(k, ResourceKind.Gold), Sim.CostOf(k, ResourceKind.Stone));
+        public string Price(BuildingKind k) => Price(Sim.CostOf(k, ResourceKind.Food), Sim.CostOf(k, ResourceKind.Wood), Sim.CostOf(k, ResourceKind.Gold), Sim.CostOf(k, ResourceKind.Stone));
+        public static string Price(int food, int wood, int gold, int stone = 0)
         {
             string t = "";
             if (food > 0) t += food + " food";
             if (wood > 0) t += (t == "" ? "" : "  ") + wood + " wood";
             if (gold > 0) t += (t == "" ? "" : "  ") + gold + " gold";
+            if (stone > 0) t += (t == "" ? "" : "  ") + stone + " stone";
             return t;
         }
     }
@@ -97,6 +108,7 @@ namespace CM.Battle
             label.T.position = field.Hand(side).Palm.position + Vector3.up * ((0.075f + rise) * field.Scale);
             label.Face(field.Eyes);
             label.Fade(Mathf.Min(1, left * 3));
+            label.Plate(field.Air, 0.55f * Mathf.Min(1, left * 3));
         }
     }
 }

@@ -19,7 +19,7 @@ namespace CM.Core
             float bestD = Rules.FindWorkRadius;
             for (int i = 0; i < BM.Length; i++)
             {
-                if (!BM[i].Used || B[i].Kind != BuildingKind.Farm || B[i].BuildProgress < 1) continue;
+                if (!BM[i].Used || B[i].Team != Team.Player || !IsFarm(B[i].Kind) || B[i].BuildProgress < 1) continue;
                 float d = (B[i].Pos - p).Length;
                 if (d >= bestD || FarmTaken(i, unitId)) continue;
                 bestD = d; best = i;
@@ -34,7 +34,7 @@ namespace CM.Core
             float bestScore = float.MaxValue;
             for (int n = 0; n < nodeCount; n++)
             {
-                if (Nd[n].Amount <= 0 || Nd[n].Kind != kind) continue;
+                if (Nd[n].Kind != kind || !Ripe(n)) continue;
                 float score = (Nd[n].Pos - p).Length;
                 if (score > Rules.FindWorkRadius || score >= bestScore) continue;
                 for (int i = 0; i < M.Length; i++) if (i != unit && M[i].Used && M[i].Job == Job.Gather && M[i].Target == Nd[n].Id) score += 2;
@@ -90,7 +90,7 @@ namespace CM.Core
             float bestD = float.MaxValue;
             for (int b = 0; b < BM.Length; b++)
             {
-                if (!BM[b].Used || B[b].Team != Team.Player || B[b].BuildProgress < 1 || !Rules.Of(B[b].Kind).DropPoint) continue;
+                if (B[b].Team != Team.Player || !Works(b) || !Rules.Of(B[b].Kind).DropPoint) continue;
                 float d = Gap(U[i].Pos, b);
                 if (d < bestD) { bestD = d; best = b; }
             }
@@ -112,18 +112,33 @@ namespace CM.Core
 
             // Finished. A farm keeps its builder; then another site near by; then the work from before.
             Job before = m.SavedJob; int work = m.SavedTarget;
-            if (b >= 0 && B[b].Kind == BuildingKind.Farm && before != Job.Gather && !FarmTaken(b, U[i].Id)) { GiveJob(i, Job.Gather, B[b].Id); BM[b].Worker = U[i].Id; return; }
-            for (int k = 0; k < BM.Length; k++)
-                if (BM[k].Used && B[k].Team == Team.Player && B[k].BuildProgress < 1 && Gap(U[i].Pos, k) < Rules.FindWorkRadius)
-                {
-                    GiveJob(i, Job.Build, B[k].Id);
-                    M[i].SavedJob = before; M[i].SavedTarget = work;
-                    return;
-                }
-            if (b >= 0 && B[b].Kind == BuildingKind.Farm && !FarmTaken(b, U[i].Id)) { GiveJob(i, Job.Gather, B[b].Id); BM[b].Worker = U[i].Id; return; }
-            int node = b >= 0 && B[b].Kind == BuildingKind.Storehouse && before != Job.Gather ? NearestNode(i) : -1;
+            if (b >= 0 && IsFarm(B[b].Kind) && before != Job.Gather && !FarmTaken(b, U[i].Id)) { GiveJob(i, Job.Gather, B[b].Id); BM[b].Worker = U[i].Id; return; }
+            int site = NextSite(i);
+            if (site >= 0)
+            {
+                GiveJob(i, Job.Build, B[site].Id);
+                M[i].SavedJob = before; M[i].SavedTarget = work;
+                return;
+            }
+            if (b >= 0 && IsFarm(B[b].Kind) && !FarmTaken(b, U[i].Id)) { GiveJob(i, Job.Gather, B[b].Id); BM[b].Worker = U[i].Id; return; }
+            int node = b >= 0 && Rules.Of(B[b].Kind).Role == BuildingRole.Store && before != Job.Gather ? NearestNode(i) : -1;
             if (node >= 0) GiveJob(i, Job.Gather, Nd[node].Id);
             else GiveJob(i, before == Job.Gather ? Job.Gather : Job.None, before == Job.Gather ? work : 0);
+        }
+
+        /// The first building site near by. Of the pieces of a wall the nearest one, so that nobody runs up and down along it.
+        int NextSite(int i)
+        {
+            int wall = -1;
+            float wallD = Rules.FindWorkRadius;
+            for (int k = 0; k < BM.Length; k++)
+            {
+                if (!BM[k].Used || B[k].Team != Team.Player || B[k].BuildProgress >= 1) continue;
+                float d = Gap(U[i].Pos, k);
+                if (Rules.Of(B[k].Kind).Role != BuildingRole.Wall) { if (d < Rules.FindWorkRadius) return k; }
+                else if (d < wallD) { wallD = d; wall = k; }
+            }
+            return wall;
         }
 
         int NearestNode(int i)
@@ -133,7 +148,7 @@ namespace CM.Core
             for (int n = 0; n < nodeCount; n++)
             {
                 float d = (Nd[n].Pos - U[i].Pos).Length;
-                if (Nd[n].Amount > 0 && d < bestD) { bestD = d; best = n; }
+                if (Ripe(n) && d < bestD) { bestD = d; best = n; }
             }
             return best;
         }
@@ -161,6 +176,7 @@ namespace CM.Core
                 if (s.BuildProgress < 0.99999f) continue;
                 s.BuildProgress = 1;
                 if (s.Hp > s.MaxHp * 0.999f) s.Hp = s.MaxHp;
+                if (Rules.Of(s.Kind).Role == BuildingRole.Gate) PutOnGround(b, true);      // from now on it opens
                 Emit(SimEventType.BuildingDone, s.Id, (int)s.Kind, s.Pos);
             }
         }
@@ -172,14 +188,21 @@ namespace CM.Core
             ResourceKind kind = n >= 0 ? Nd[n].Kind : ResourceKind.Food;
             if (n >= 0) { if (Nd[n].Amount <= 0) return; u.FacingDeg = Degrees(Nd[n].Pos - u.Pos); }
             if (u.CarryKind != kind) { u.CarryKind = kind; u.CarryAmount = 0; }      // throws the other goods away
-            float rate = n < 0 ? Rules.GatherFarm : kind == ResourceKind.Wood ? Rules.GatherWood : kind == ResourceKind.Gold ? Rules.GatherGold : Rules.GatherBerries;
+            float rate = n < 0 ? Rules.GatherFarm : kind == ResourceKind.Wood ? Rules.GatherWood : kind == ResourceKind.Gold ? Rules.GatherGold : kind == ResourceKind.Stone ? Rules.GatherStone : Rules.GatherBerries;
+            if (Setup.Race != Race.Hearthfolk)
+            {
+                rate *= Rules.GatherFactor(Setup.Race, kind);
+                if (n < 0 && Setup.Race == Race.Liraen) rate *= 1 + Rules.GroveTree * TreesNear(u.Pos, Rules.GroveRadius, Rules.GroveTrees);
+                if (wonder && Setup.Race == Race.Dorrim) rate *= Rules.CrownGather;
+            }
             if (Setup.Gift == GiftKind.HandsOfPlenty) rate *= Rules.PlentyGather;
+            bool stays = Setup.Race == Race.Liraen && kind == ResourceKind.Wood;      // they take from a living tree
             if (u.CarryAmount < Rules.Carry) m.Load += rate * Dt;
             while (m.Load >= 1 && u.CarryAmount < Rules.Carry && (n < 0 || Nd[n].Amount > 0))
             {
                 m.Load -= 1;
                 u.CarryAmount++;
-                if (n >= 0 && --Nd[n].Amount == 0) nodeAt[Ground.CellOf(Nd[n].Pos)] = 0;
+                if (n >= 0 && !stays && --Nd[n].Amount == 0) nodeAt[Ground.CellOf(Nd[n].Pos)] = 0;
             }
             if (u.CarryAmount >= Rules.Carry) { m.Delivering = true; m.Load = 0; m.Stuck = 0; m.NextLeft = 0; }
         }
@@ -191,6 +214,7 @@ namespace CM.Core
             {
                 if (u.CarryKind == ResourceKind.Food) Player.Food += u.CarryAmount;
                 else if (u.CarryKind == ResourceKind.Wood) Player.Wood += u.CarryAmount;
+                else if (u.CarryKind == ResourceKind.Stone) Player.Stone += u.CarryAmount;
                 else Player.Gold += u.CarryAmount;
                 Emit(SimEventType.ResourceDelivered, u.Id, (int)u.CarryKind, u.Pos, default, u.CarryAmount);
             }
@@ -209,7 +233,7 @@ namespace CM.Core
         {
             for (int b = 0; b < BM.Length; b++)
             {
-                if (!BM[b].Used || BM[b].Queue == 0) continue;
+                if (!BM[b].Used || BM[b].Queue == 0 || !Works(b)) continue;
                 BM[b].TrainLeft -= Dt;
                 if (BM[b].TrainLeft <= 0.0001f)
                 {
@@ -220,10 +244,10 @@ namespace CM.Core
                     for (int k = 1; k < BM[b].Queue; k++) queues[first + k - 1] = queues[first + k];
                     if (--BM[b].Queue > 0) BM[b].TrainLeft = Rules.Of(queues[first]).TrainSeconds;
                     int node = NodeSlot(BM[b].RallyNode);
-                    if (kind == UnitKind.Villager && node >= 0) GiveJob(s, Job.Gather, BM[b].RallyNode);
+                    if (Worker(kind) && node >= 0) GiveJob(s, Job.Gather, BM[b].RallyNode);
                     else
                     {
-                        GiveJob(s, kind == UnitKind.Villager ? Job.Move : Job.AttackMove);
+                        GiveJob(s, Worker(kind) ? Job.Move : Job.AttackMove);
                         paths[s * Rules.MaxPath] = B[b].Rally;
                         M[s].PathCount = 1;
                         double a = serial * 2.399;      // not all on one spot
@@ -251,14 +275,14 @@ namespace CM.Core
         void StepAges()
         {
             if (Player.AgeProgress <= 0) return;
-            Player.AgeProgress += Dt / Rules.BannerAgeSeconds;
+            Player.AgeProgress += Dt / Rules.AgeCost(Player.Age + 1).Seconds;
             if (Player.AgeProgress < 1) return;
             Player.AgeProgress = 0;
             Player.Age++;
-            Emit(SimEventType.AgeReached, Player.Age, hallId, valley.Hall);
+            Emit(SimEventType.AgeReached, Player.Age, hallId, Heart);
             if (Player.Age == 2) SetAnchor(2);
         }
 
-        void SetAnchor(int number) => Emit(SimEventType.AnchorSet, number, Setup.Life, valley.Hall);
+        void SetAnchor(int number) => Emit(SimEventType.AnchorSet, number, Setup.Life, Heart);
     }
 }

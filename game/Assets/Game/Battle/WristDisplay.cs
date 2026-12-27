@@ -9,23 +9,28 @@ namespace CM.Battle
 {
     internal sealed class WristDisplay
     {
-        const float Letters = 0.0088f, Touch = 0.02f, Free = 0.04f;
+        const float Letters = 0.0088f, Small = 0.0068f, GoalRow = 0.0125f, Touch = 0.02f, Free = 0.04f;
 
         readonly Field field; readonly Powers powers; readonly Heart heart;
         readonly Transform panel;
-        readonly Label food, wood, gold, people, level, lives, mark;
+        readonly Label food, wood, gold, people, level, lives, mark, stone;
+        const int MostGoals = 3;
+        readonly Label[] goals = new Label[MostGoals]; readonly bool[] goalDone = new bool[MostGoals];
+        readonly MissionBoard board; int goalsNow, goalsSeen = -1; bool stones;
         readonly Item healItem = new Item();
-        readonly int[] shown = { -1, -1, -1, -1, -1, -1, -1 };
+        readonly int[] shown = { -1, -1, -1, -1, -1, -1, -1 }; int stoneShown = -1;
         readonly float[] jump = new float[4];
         float open; bool touching;
         readonly float[] flash = new float[3]; readonly bool[] was = new bool[3];
 
-        public WristDisplay(Field field, Powers powers, Heart heart)
+        public WristDisplay(Field field, Powers powers, Heart heart, MissionBoard board)
         {
-            this.field = field; this.powers = powers; this.heart = heart;
+            this.field = field; this.powers = powers; this.heart = heart; this.board = board;
             panel = new GameObject("Wrist").transform; panel.SetParent(field.AtRig, false);
             food = Row(0, 0, Paint.Of(ResourceKind.Food)); wood = Row(0, 1, Paint.Of(ResourceKind.Wood)); gold = Row(0, 2, Paint.Of(ResourceKind.Gold));
             people = Row(1, 0, Paint.White); level = Row(1, 1, Paint.Gold); lives = Row(1, 2, Paint.Cold);
+            stone = Row(0, 3, Paint.Of(ResourceKind.Stone)); stone.Show(false);
+            for (int i = 0; i < MostGoals; i++) { goals[i] = new Label(panel, Small, Paint.Warm, TextAlignmentOptions.Left); goals[i].Show(false); }
             mark = new Label(panel, Letters * 0.8f, Paint.Heal);
             healItem.Pinched = _ => Choose();
             field.Items.Add(healItem);
@@ -50,6 +55,35 @@ namespace CM.Battle
         public bool Open => open > 0.5f;
         public string Shown => food.Text + " / " + wood.Text + " / " + gold.Text + " / " + people.Text + " / " + level.Text + " / " + lives.Text;
 
+        public string GoalsShown { get { string t = ""; for (int i = 0; i < goalsNow; i++) t += (i == 0 ? "" : " | ") + goals[i].Text; return t; } }
+
+        /// Stone only where there is any, and what has to be done under the numbers. Texts are made only when something has changed.
+        void Below(TeamState p)
+        {
+            bool any = p.Stone > 0 || p.Age >= 3 || field.Sim.Mission.Stone > 0;
+            if (any != stones) { stones = any; stone.Show(any); goalsSeen = -1; }
+            if (any && stoneShown != p.Stone) { stoneShown = p.Stone; stone.Set("Stone  " + p.Stone); }
+            int sum = 17;
+            var states = field.Sim.Goals;
+            for (int i = 0; i < states.Count; i++) sum = sum * 31 + states[i].Have * 8 + (states[i].Done ? 1 : 0) + (states[i].Shown ? 2 : 0) + (states[i].Failed ? 4 : 0);
+            if (sum == goalsSeen) return;
+            goalsSeen = sum; goalsNow = 0;
+            for (int turn = 0; turn < 2; turn++)            // first what is still to do, then what is done
+                for (int i = 0; i < states.Count && goalsNow < MostGoals; i++)
+                {
+                    if (states[i].Done != (turn == 1) || states[i].Failed) continue;
+                    string text = board.GoalLine(i);
+                    if (text == "") continue;
+                    Label l = goals[goalsNow]; goalDone[goalsNow++] = states[i].Done;
+                    l.Set(text); l.SetHeight(Small); l.Tint(states[i].Done ? Paint.Heal : field.Sim.Mission.Goals[i].Optional ? Paint.Soft : Paint.Warm);
+                    float wide = l.HalfWidth * 2;
+                    if (wide > 0.160f) l.SetHeight(Small * 0.160f / wide);
+                }
+            float top = 0.0215f - (stones ? 3 : 2) * 0.0172f - 0.0165f;
+            for (int i = 0; i < MostGoals; i++) { goals[i].Show(i < goalsNow); goals[i].T.localPosition = new Vector3(-0.076f, top - i * GoalRow, -0.001f); }
+        }
+        float Low => 0.032f + (stones ? 0.0172f : 0) + (goalsNow > 0 ? goalsNow * GoalRow + 0.002f : 0);
+
         void Number(Label l, int slot, int value, string word)
         {
             if (shown[slot] == value) return;
@@ -63,11 +97,12 @@ namespace CM.Battle
             TeamState p = field.Sim.Player;
             Number(food, 0, p.Food, "Food  "); Number(wood, 1, p.Wood, "Wood  "); Number(gold, 2, p.Gold, "Gold  ");
             int both = p.Population * 1000 + p.PopulationCap;
-            if (shown[3] != both) { shown[3] = both; people.Set("People  " + p.Population + " / " + p.PopulationCap); }
+            if (shown[3] != both) { shown[3] = both; people.Set("People  " + p.Population + (p.PopulationCap > 0 ? " / " + p.PopulationCap : "")); }
             int xp = p.HeroLevel * 100000 + p.HeroXp;
             if (shown[4] != xp) { shown[4] = xp; level.Set("Level  " + p.HeroLevel); }
             Number(lives, 5, field.Sim.Setup.Life, "Life  ");
-            people.Tint(p.Population >= p.PopulationCap ? Paint.Fire : Paint.White);
+            Below(p);
+            people.Tint(p.PopulationCap > 0 && p.Population >= p.PopulationCap ? Paint.Fire : Paint.White);
             for (int i = 0; i < 3; i++)
             {
                 jump[i] = Mathf.Max(0, jump[i] - dt * 3);
@@ -100,7 +135,7 @@ namespace CM.Battle
                 want = true;       // a hand of a script has no wrist: the panel lies in the lower left corner of the picture
                 Camera cam = field.S.Rig.Camera;
                 float half = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 0.5f;
-                panel.position = head.position + (head.forward * 0.5f + head.up * (-half + 0.05f) + head.right * (-half * cam.aspect + 0.12f)) * scale;
+                panel.position = head.position + (head.forward * 0.5f + head.up * (-half + 0.018f + Low) + head.right * (-half * cam.aspect + 0.12f)) * scale;
                 panel.rotation = head.rotation;
             }
             else
@@ -121,9 +156,15 @@ namespace CM.Battle
             panel.localScale = Vector3.one * open;
 
             Vector3 x = panel.right * scale * open, y = panel.up * scale * open, c = panel.position + panel.forward * 0.002f * scale;
-            field.Air.Plane(c, x * 0.094f, y * 0.032f, Paint.Night.With(0.86f), Mark.Solid);
+            float low = Low;
+            field.Air.Plane(c + y * (0.016f - low * 0.5f), x * 0.094f, y * (0.016f + low * 0.5f), Paint.Night.With(0.86f), Mark.Solid);
             field.Air.Plane(c + y * 0.0325f, x * 0.094f, y * 0.0009f, Paint.Gold.With(0.9f), Mark.Solid);
-            field.Air.Plane(c - y * 0.0325f, x * 0.094f, y * 0.0009f, Paint.Gold.With(0.9f), Mark.Solid);
+            field.Air.Plane(c - y * (low + 0.0005f), x * 0.094f, y * 0.0009f, Paint.Gold.With(0.9f), Mark.Solid);
+            for (int i = 0; i < goalsNow; i++)              // a small ring for each goal, full when it is done
+            {
+                Vector3 g0 = panel.TransformPoint(new Vector3(-0.0835f, goals[i].T.localPosition.y, -0.001f));
+                field.Air.Plane(g0, x * 0.0032f, y * 0.0032f, (goalDone[i] ? Paint.Heal : Paint.Gold).With(0.95f), Mark.Ring, 1, goalDone[i] ? 0 : 0.7f, 0.3f);
+            }
 
             // How far the next level is, under the line with the level.
             TeamState p = field.Sim.Player;
@@ -214,24 +255,26 @@ namespace CM.Battle
 
         public void Tick(float dt)
         {
-            BuildingView hall = field.Buildings.FindKind(BuildingKind.Hall, Team.Player);
-            if (hall == null) { Beat = 0; HallPart = 0; return; }
+            BuildingView hall = field.Buildings.FindRole(BuildingRole.Hall, Team.Player);
+            if (hall == null && (field.Sim.Mission.HasHall || field.Sim.Result == MatchResult.Lost)) { Beat = 0; HallPart = 0; return; }
+            if (hall == null) { HallPart = 1; phase = Mathf.Repeat(phase + dt * 0.95f, 1); Beat = Stroke(phase); return; }       // on the way without a village: it beats calmly
             if (lastHp >= 0 && hall.Hp < lastHp - 0.01f) hurt = 6;
             lastHp = hall.Hp; hurt -= dt;
             HallPart = hall.MaxHp > 0 ? hall.Hp / hall.MaxHp : 1;
             float perSecond = hurt > 0 ? Mathf.Lerp(2.3f, 1.35f, HallPart) : Mathf.Lerp(1.5f, 0.95f, HallPart);
             float before = phase;
             phase = Mathf.Repeat(phase + dt * perSecond, 1);
-            // Two strokes, as a heart does.
-            float a = Mathf.Exp(-phase * 11), b = phase > 0.24f ? 0.65f * Mathf.Exp(-(phase - 0.24f) * 11) : 0;
-            Beat = Mathf.Max(a, b);
+            Beat = Stroke(phase);
             if (phase < before && hurt > 0) field.S.Audio.Play("room.heart", field.Eyes, Mathf.Lerp(1f, 0.45f, HallPart));
 
             if (field.S.Rig.Level == ViewLevel.Sky) return;
-            Vector3 door = hall.At + Quaternion.Euler(0, hall.Turns * 90, 0) * new Vector3(0, 1.5f, -hall.Size * 0.5f - 0.25f);
+            Vector3 door = hall.At + Quaternion.Euler(0, hall.Turns * 90, 0) * new Vector3(0, 1.5f + hall.Lift, -hall.Size * 0.5f - 0.25f);
             Transform head = field.S.Rig.Head;
             field.Air.Plane(door, head.right * (1.7f + Beat), head.up * (1.7f + Beat), Paint.Red.With(0.22f + 0.55f * Beat), Mark.Spot, 0, 0, 1);
             field.Marks.OnGround(new V2(door.x, door.z), 3.4f, Paint.Red.With(0.10f + 0.3f * Beat), Mark.Spot, 0, 0, 0.9f);
         }
+
+        /// Two strokes, as a heart does.
+        static float Stroke(float phase) => Mathf.Max(Mathf.Exp(-phase * 11), phase > 0.24f ? 0.65f * Mathf.Exp(-(phase - 0.24f) * 11) : 0);
     }
 }

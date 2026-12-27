@@ -113,9 +113,19 @@ namespace CM.Contracts
         public float LandHeightOffset = 0f;      // real metres, -0.4 .. 0.4
         public bool StorySeen = false;           // skip is offered only when true
         public float Volume = 0.8f;
+        // second build: parts of Volume, 0..1
+        public float MusicVolume = 0.7f, VoiceVolume = 1f, EffectsVolume = 1f;
+        public bool Captions = true;
     }
 
-    public sealed class RunState { public GiftKind Gift; public Race Race; public int Life = 1, HeroLevel = 1, HeroXp; }
+    /// The hero now. CM.Save keeps it.
+    public sealed class RunState
+    {
+        public GiftKind Gift; public Race Race; public int Life = 1, HeroLevel = 1, HeroXp;
+        public string MissionId = "hearth.1";    // the mission that BattleStage plays when it is entered
+        /// Not null = BattleStage goes on from here instead of beginning the mission. It takes it and sets it to null.
+        public BattleSnapshot Resume;
+    }
 
     /// Filled once by CM.App. Modules read it and never look for each other.
     public sealed class Services
@@ -123,5 +133,7 @@ namespace CM.Contracts
         public IHands Hands; public IPlayerRig Rig; public IValleyWorld World; public IArt Art;
         public IGameAudio Audio; public ICaptions Captions; public GameSettings Settings = new GameSettings();
         public RunState Run = new RunState();
+        /// Save, leave, choose a mission. Null in tests of a single package without Fakes.
+        public IGameFlow Flow;
     }
 }

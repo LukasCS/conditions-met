@@ -18,6 +18,9 @@ namespace CM.Battle
         /// The green mark at the wrist was touched: the next still palm heals.
         public bool HealChosen;
         public int WindThrows;                    // for the tutorial
+        /// Dorrim. True = the push of this hand belongs to the line it draws. True = the fist puts a building into the ground, no meteor.
+        public System.Func<Side, bool> KeepsWind;
+        public System.Func<Side, V2, bool> TakesFist;
 
         public Powers(Field field, Finder finder) { this.field = field; this.finder = finder; }
 
@@ -42,7 +45,7 @@ namespace CM.Battle
         {
             IHand hand = field.Hand(side);
             Ready r = ready[(int)side];
-            if (!hand.Tracked || work.State == HandWork.Doing.Holding || work.State == HandWork.Doing.Drawing || work.TakenByMenu) { r.Has = false; return; }
+            if (!hand.Tracked || work.State == HandWork.Doing.Holding || work.State == HandWork.Doing.Drawing || work.State == HandWork.Doing.Leading || work.TakenByMenu && !work.Digs) { r.Has = false; return; }
             bool flat = hand.Source == HandSourceKind.Mouse;
 
             // The place is fixed before the push, because a fast hand does not mean the place it flies over.
@@ -66,7 +69,7 @@ namespace CM.Battle
                 var way = new V2(direction.x, direction.z);
                 if (way.Length < 0.05f) way = Away(hand, r.Spot, true);
                 way = Unit(way);
-                if (r.Has || finder.PowerSpot(hand, out r.Spot))
+                if ((r.Has || finder.PowerSpot(hand, out r.Spot)) && (KeepsWind == null || !KeepsWind(side)))
                 {
                     field.Order(new Command { Type = CommandType.CastWind, Point = Tip(r.Spot, way), Direction = way }, side);
                     WindThrows++;
@@ -77,8 +80,11 @@ namespace CM.Battle
             if (field.Gestures.MeteorStruck(side, out Vector3 fist))
             {
                 if (!r.Has) { if (!finder.PowerSpot(hand, out r.Spot)) r.Spot = field.S.World.ToSim(fist); }
-                field.Order(new Command { Type = CommandType.CastMeteor, Point = r.Spot }, side);
-                hand.Pulse(1f, 0.25f);
+                if (TakesFist == null || !TakesFist(side, r.Spot))
+                {
+                    field.Order(new Command { Type = CommandType.CastMeteor, Point = r.Spot }, side);
+                    hand.Pulse(1f, 0.25f);
+                }
                 r.Has = false;
             }
         }

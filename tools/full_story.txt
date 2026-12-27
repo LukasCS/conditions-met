@@ -62,4 +62,8 @@ until stage S13 60
 wait 20
 shot built-S13
 touch end.rest
+until stage BETWEEN 60
 wait 4
+shot built-between
+play BETWEEN rest
+wait 2

@@ -74,6 +74,28 @@ namespace CM.Tests.PlayerTests
         }
 
         [Test]
+        public void KeysForWhatEachPeopleDoes()
+        {
+            rig.Blink(new Vector3(100, 0, 100), 0, ViewLevel.Command);
+            FlatInput i = At(0.5f, 0.4f);
+            Step(i, 3);
+            Assert.IsFalse(hands.StampDown(Side.Right, out _) || hands.FingerDraws(Side.Right, out _));
+            i.ActDown = true; Step(i);
+            Assert.IsTrue(hands.StampDown(Side.Right, out Vector3 p) && hands.PulledUp(Side.Right, out _));
+            Assert.AreEqual(0, p.y, 0.05f);
+            i.ActDown = false; i.Works = true; Step(i);
+            Assert.IsFalse(hands.StampDown(Side.Right, out _));
+            Assert.IsTrue(hands.FingerDraws(Side.Right, out _) && hands.SeedFalls(Side.Right, out _) && hands.BannerHeld(Side.Right, out _));
+            i.Works = false; i.Left = true; Step(i, 5);
+            Assert.IsFalse(hands.FingerDraws(Side.Right, out _));
+            i.ActDown = true; Step(i);
+            Assert.IsTrue(hands.Threw(Side.Right, out Vector3 fly));
+            Assert.IsFalse(hands.StampDown(Side.Right, out _));
+            Assert.Greater(fly.y, 0);
+            Assert.Greater(new Vector2(fly.x, fly.z).magnitude, 1);
+        }
+
+        [Test]
         public void PowersWithTheRightButton()
         {
             rig.Blink(new Vector3(100, 0, 100), 0, ViewLevel.Command);

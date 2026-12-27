@@ -48,14 +48,26 @@ namespace CM.Tests.PlayTests
             yield return SceneManager.UnloadSceneAsync(old);
         }
 
-        protected IEnumerator Start(string stage = "", string settings = "", HandMode mode = HandMode.Script)
+        protected IEnumerator Start(string stage = "", string settings = "", HandMode mode = HandMode.Script, string save = "", bool early = false)
         {
-            AppOptions.Next = new AppOptions { Mode = mode, Start = stage, SettingsFile = settings, Shots = Shots.Folder };
+            AppOptions.Next = new AppOptions { Mode = mode, Start = stage, SettingsFile = settings, SaveFile = save, Shots = Shots.Folder };
             Time.captureDeltaTime = 1 / 30f;
             yield return SceneManager.LoadSceneAsync("Main", LoadSceneMode.Single);
             App = Object.FindAnyObjectByType<GameApp>();
             Assert.IsNotNull(App);
             yield return null; yield return null;
+            if (save != "" && !early) yield return Models();
+        }
+
+        /// The models are built in the background, in real time, while a test runs much faster than real time.
+        protected IEnumerator Models()
+        {
+            var art = App.Services.Art as IArtReady;
+            for (float until = Time.realtimeSinceStartup + 180; art != null && !art.Ready;)
+            {
+                Assert.Less(Time.realtimeSinceStartup, until, "the models are not ready after 180 s");
+                yield return new WaitForSecondsRealtime(0.05f);
+            }
         }
 
         /// Runs one thing of the script player and fails with its words.

@@ -18,8 +18,7 @@ namespace CM.Tests.WorldTests
             services = Fakes.Make();
             rig = (FakeRig)services.Rig;
             // The real models when CM.Art is there. The test assembly has no reference to it on purpose: World may not need it.
-            var factory = Type.GetType("CM.Art.ArtFactory, CM.Art");
-            if (UseRealArt && factory != null) services.Art = (IArt)factory.GetMethod("Create").Invoke(null, null);
+            if (UseRealArt) services.Art = SharedArt.Get() ?? services.Art;
             world = (ValleyWorld)WorldFactory.Create(services);
             services.World = world;
             sim = SimFactory.Create(new MatchSetup());

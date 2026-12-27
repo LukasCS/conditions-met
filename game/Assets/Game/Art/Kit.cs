@@ -54,7 +54,7 @@ namespace CM.Art
             new Vector3((float)Math.Sin(angleDeg * Mathf.Deg2Rad) * r, y, (float)Math.Cos(angleDeg * Mathf.Deg2Rad) * r);
     }
 
-    internal sealed class Kit
+    internal sealed partial class Kit
     {
         public readonly List<Vector3> Pos = new List<Vector3>(), Nor = new List<Vector3>();
         public readonly List<Color> Col = new List<Color>();
@@ -68,7 +68,7 @@ namespace CM.Art
         public readonly List<float> Keeps = new List<float>();
         public float Keep = 1;
         /// 0 = painted, 1 = glow (additive), 2 = glow with a bright outline (ghost, glass), 3 = glow with bands that run along uv.y, 4 = soft ball of light
-        public readonly List<int>[] Tris = { new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>() };
+        public readonly List<int>[] Tris = { new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>() };
 
         // The brush: valid for everything that is built after it is set.
         public Color Paint = Color.white;
@@ -83,11 +83,11 @@ namespace CM.Art
         bool flip;
         readonly Stack<Matrix4x4> stack = new Stack<Matrix4x4>();
 
-        public int Triangles => (Tris[0].Count + Tris[1].Count + Tris[2].Count + Tris[3].Count + Tris[4].Count) / 3;
+        public int Triangles => (Tris[0].Count + Tris[1].Count + Tris[2].Count + Tris[3].Count + Tris[4].Count + Tris[5].Count) / 3;
 
         // ---- brush and place ----
 
-        public Kit Use(Color colour, float shine = 0, float emit = 0) { Paint = colour; Shine = shine; Emit = emit; return this; }
+        public Kit Use(Color colour, float shine = 0, float emit = 0) { Paint = colour; Shine = shine; Emit = emit; now = Choose(colour, shine, emit); return this; }
 
         public readonly struct Scope : IDisposable
         {
@@ -106,18 +106,23 @@ namespace CM.Art
             return new Scope(this);
         }
 
-        void Set(Matrix4x4 to) { m = to; mn = to.inverse.transpose; flip = to.determinant < 0; }
+        void Set(Matrix4x4 to)
+        {
+            m = to; mn = to.inverse.transpose; flip = to.determinant < 0;
+            size = new Vector3(Len(to, 0), Len(to, 1), Len(to, 2));
+        }
 
         // ---- single points ----
 
         public int Vert(Vector3 p, Vector3 n, Color c, Vector2 uv = default)
         {
+            Vector3 q = p, qn = n;
             p = m.MultiplyPoint3x4(p);
             n = mn.MultiplyVector(n);
             float len = n.magnitude;
             Pos.Add(p); Nor.Add(len > 1e-6f ? n / len : Vector3.up);
             c.a = 1 - Emit;
-            Col.Add(c); Uv.Add(uv);
+            Col.Add(c); Uv.Add(uv); Matters(q, qn);
             Extra.Add(new Vector4(Shine, Group, Grain, Bend == null ? 0 : Bend(p))); Keeps.Add(Keep);
             if (Unit) { JointA.Add(JA); JointB.Add(JB); }
             if (Bone != null) Weights.Add(Bone(p));
@@ -150,6 +155,7 @@ namespace CM.Art
         /// Flat piece of a ring: from radius r0 to r1 and angle a0 to a1 (degrees), top at y1. 5 sides, no bottom.
         public void Sector(float r0, float r1, float a0, float a1, float y0, float y1, int steps = 3, float bevel = 0.03f)
         {
+            Piece();
             int f = Pos.Count;
             for (int i = 0; i <= steps; i++)
             {
@@ -177,6 +183,7 @@ namespace CM.Art
         {
             Vector3 h = size * 0.5f;
             float b = Mathf.Min(bevel, Mathf.Min(h.x, Mathf.Min(h.y, h.z)) * 0.98f);
+            Piece(size.x * this.size.x > 1.25f * Mathf.Max(size.y * this.size.y, size.z * this.size.z) ? 1 : size.z * this.size.z > 1.25f * Mathf.Max(size.x * this.size.x, size.y * this.size.y) ? 2 : 0);
             int first = Pos.Count;
             Vector3 mid = m.MultiplyPoint3x4(centre);
             for (int axis = 0; axis < 3; axis++)
@@ -225,6 +232,7 @@ namespace CM.Art
         /// Turned shape round the Y axis. profile = (radius, height) from the bottom up. Corners sharper than 50 degrees stay sharp.
         public void Turn(Vector2[] profile, int sides, Func<float, Color> colour = null, float fromDeg = 0, float sweepDeg = 360)
         {
+            Piece();
             bool closed = sweepDeg >= 359.9f;
             int ring = closed ? sides : sides + 1;
             float y0 = float.MaxValue, y1 = float.MinValue;
@@ -299,7 +307,7 @@ namespace CM.Art
         public void Tube(Vector3[] path, Func<float, float> radius, int sides, Func<float, Color> colour = null, float flat = 1, Vector3 up = default, bool caps = true)
         {
             int n = path.Length;
-            var rings = new int[n];
+            var rings = new int[n]; Piece(); float gone = 0, step = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
             Vector3 side = Vector3.zero;
             Vector3 hint = up == default ? Vector3.up : up;
             for (int i = 0; i < n; i++)
@@ -315,15 +323,17 @@ namespace CM.Art
                 Vector3 over = Vector3.Cross(dir, side);
                 float t = (float)i / (n - 1), r = radius(t);
                 Color c = colour == null ? Shade(1) : colour(t);
-                rings[i] = Pos.Count;
+                rings[i] = Pos.Count; if (i > 0) gone += (path[i] - path[i - 1]).magnitude * step;
                 for (int s = 0; s < sides; s++)
                 {
                     float a = Mathf.PI * 2 * s / sides;
                     Vector3 o = side * Mathf.Cos(a) + over * (Mathf.Sin(a) * flat);
                     Vector3 no = side * (Mathf.Cos(a) * flat) + over * Mathf.Sin(a);
                     float shade = colour == null ? 1 + 0.10f * Mathf.Sin(a) : 1;
+                    On(new Vector3(Mathf.Cos(a) * r * step, gone, Mathf.Sin(a) * r * flat * step), new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)));
                     Vert(path[i] + o * r, no, P.Mul(c, shade), new Vector2((float)s / sides, t));
                 }
+                Off();
                 if (i > 0) for (int s = 0; s < sides; s++) { int s2 = (s + 1) % sides; Quad(rings[i - 1] + s, rings[i - 1] + s2, rings[i] + s2, rings[i] + s); }
             }
             if (!caps) return;
@@ -338,18 +348,33 @@ namespace CM.Art
             }
         }
 
+        /// A round curve through all points, "per" pieces between two of them.
+        public static Vector3[] Smooth(Vector3[] p, int per)
+        {
+            var to = new Vector3[(p.Length - 1) * per + 1];
+            for (int i = 0; i < to.Length; i++)
+            {
+                int a = Mathf.Min(p.Length - 2, i / per); float t = (float)i / per - a; Vector3 b = p[Mathf.Max(0, a - 1)], c = p[a], d = p[a + 1], e = p[Mathf.Min(p.Length - 1, a + 2)];
+                to[i] = (c * 2 + (d - b) * t + (b * 2 - c * 5 + d * 4 - e) * (t * t) + (c * 3 - b - d * 3 + e) * (t * t * t)) * 0.5f;
+            }
+            return to;
+        }
+
         public void Tube(float radius, int sides, params Vector3[] path) => Tube(path, t => radius, sides);
         public void Tube(float r0, float r1, int sides, params Vector3[] path) => Tube(path, t => Num.Lerp(r0, r1, t), sides);
 
         /// Grid of points f(u, v), u to the right, v up when seen from the front.
         public void Sheet(int nu, int nv, Func<float, float, Vector3> f, bool twoSided = true, Func<float, float, Color> colour = null)
         {
-            var p = new Vector3[(nu + 1) * (nv + 1)];
+            var p = new Vector3[(nu + 1) * (nv + 1)]; Piece();
             var no = new Vector3[p.Length];
             for (int j = 0; j <= nv; j++) for (int i = 0; i <= nu; i++) p[j * (nu + 1) + i] = f((float)i / nu, (float)j / nv);
             void Add(int a, int b, int c) { Vector3 n = Vector3.Cross(p[b] - p[a], p[c] - p[a]); no[a] += n; no[b] += n; no[c] += n; }
             for (int j = 0; j < nv; j++)
                 for (int i = 0; i < nu; i++) { int a = j * (nu + 1) + i, b = a + nu + 1; Add(a, b, b + 1); Add(a, b + 1, a + 1); }
+            // How wide and high the cloth is, measured along itself.
+            float wide = 0, high = 0; for (int j = 0; j <= nv; j++) for (int i = 0; i < nu; i++) wide += Vector3.Scale(p[j * (nu + 1) + i + 1] - p[j * (nu + 1) + i], size).magnitude; wide /= nv + 1;
+            for (int i = 0; i <= nu; i++) for (int j = 0; j < nv; j++) high += Vector3.Scale(p[(j + 1) * (nu + 1) + i] - p[j * (nu + 1) + i], size).magnitude; high /= nu + 1;
             for (int side = 0; side < (twoSided ? 2 : 1); side++)
             {
                 int first = Pos.Count;
@@ -358,8 +383,10 @@ namespace CM.Art
                     {
                         int q = j * (nu + 1) + i; float u = (float)i / nu, v = (float)j / nv;
                         Color c = colour == null ? Shade(v) : colour(u, v);
+                        On(new Vector3(u * wide, v * high, side * 0.37f), Vector3.forward);
                         Vert(p[q], side == 0 ? no[q] : -no[q], side == 0 ? c : P.Mul(c, 0.72f), new Vector2(u, v));
                     }
+                Off();
                 for (int j = 0; j < nv; j++)
                     for (int i = 0; i < nu; i++)
                     {
@@ -383,6 +410,7 @@ namespace CM.Art
         /// Lump: a ball with bumps. detail 0 = 20, 1 = 80, 2 = 320 triangles. flat = every face is plain (rocks).
         public void Lump(Vector3 centre, Vector3 radius, int detail, float bumps, int seed, bool flat = false, float frequency = 1.6f, float flatBottom = 1)
         {
+            Piece();
             var p = new List<Vector3>(IcoP);
             var t = new List<int>(IcoT);
             for (int d = 0; d < detail; d++)
@@ -443,6 +471,7 @@ namespace CM.Art
         /// Flat outline in X and Y with a thickness in Z and cut edges. The outline may have hollows; points in either direction.
         public void Plate(Vector2[] outline, float thick, float bevel = 0, Func<Vector2, Color> colour = null)
         {
+            Piece();
             var o = (Vector2[])outline.Clone();
             float area = 0;
             for (int i = 0; i < o.Length; i++) { Vector2 a = o[i], b = o[(i + 1) % o.Length]; area += a.x * b.y - b.x * a.y; }
@@ -520,6 +549,7 @@ namespace CM.Art
         /// flat: every triangle gets its own plain colour and normal, like cut stone.
         public void Clay(Func<Vector3, float> f, float[] xs, float[] ys, float[] zs, Func<Vector3, Vector3, Color> colour = null, bool flat = false)
         {
+            Piece();
             int nx = xs.Length, ny = ys.Length, nz = zs.Length;
             var d = new float[nx * ny * nz]; var cellPoint = new int[d.Length];
             int I(int x, int y, int z) => x + nx * (y + ny * z);
@@ -586,6 +616,7 @@ namespace CM.Art
         public Kit MirrorX()
         {
             for (int i = 0; i < Pos.Count; i++) { Vector3 p = Pos[i], n = Nor[i]; Pos[i] = new Vector3(-p.x, p.y, p.z); Nor[i] = new Vector3(-n.x, n.y, n.z); }
+            for (int i = 0; i < Tex.Count; i++) { Vector4 q = Tex[i]; Tex[i] = new Vector4(-q.x, q.y, q.z, q.w); Vector3 n = TexN[i]; TexN[i] = new Vector3(-n.x, n.y, n.z); }
             foreach (var t in Tris) for (int i = 0; i < t.Count; i += 3) (t[i + 1], t[i + 2]) = (t[i + 2], t[i + 1]);
             return this;
         }

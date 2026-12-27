@@ -38,7 +38,10 @@ using System;
 
 namespace CM.Core
 {
-    public enum UnitClass { Worker, Foot, Spear, Ranged, Mounted, Giant, Hero }
+    public enum UnitClass { Worker, Foot, Spear, Ranged, Mounted, Giant, Hero, Siege, Support }
+    /// How a building walks: never, after it has pulled out its roots (Liraen), or always (on the back of a beast, Gorrak).
+    public enum BuildingWalk { Never, Rooted, Always }
+    public struct AgeRule { public int Food, Gold; public float Seconds; public string Name; }
 
     public struct UnitRule
     {
@@ -46,7 +49,8 @@ namespace CM.Core
         public float Hp, Attack, Every, ArmourHit, ArmourShot, Range, Speed, TrainSeconds, Radius;
         public UnitClass Class;
         public BuildingKind From;
-        public bool Trainable;
+        public bool Trainable, Siege;            // Siege: double damage to buildings instead of half
+        public int Stone;
     }
 
     public struct BuildingRule
@@ -54,10 +58,14 @@ namespace CM.Core
         public int Wood, Gold, Age, PopGives, Arrows, Xp;
         public float Hp, BuildSeconds, Size, ArrowDamage, ArrowRange;
         public bool Buildable, DropPoint;
+        public int Food, Stone;
+        public BuildingRole Role;
+        public BuildingWalk Walk; public float WalkSpeed, RootSeconds;
     }
 
-    public static class Rules
+    public static partial class Rules
     {
+        public const int UnitKinds = 48, BuildingKinds = 72;      // one more than the highest number
         public const float StepSeconds = 0.05f;
         public const int StepsPerSecond = 20;
         public const float MapSize = 256, CellSize = 2;
@@ -111,7 +119,7 @@ namespace CM.Core
 
         static UnitRule[] MakeUnits()
         {
-            var r = new UnitRule[(int)UnitKind.Troll + 1];
+            var r = new UnitRule[UnitKinds];
             void Own(UnitKind k, int food, int wood, int gold, float hp, float attack, float every, float hit, float shot, float range,
                      float speed, float train, int pop, UnitClass c, float radius, BuildingKind from, int age) =>
                 r[(int)k] = new UnitRule { Food = food, Wood = wood, Gold = gold, Hp = hp, Attack = attack, Every = every, ArmourHit = hit, ArmourShot = shot,
@@ -132,12 +140,14 @@ namespace CM.Core
             Raider(UnitKind.GorrakWarrior,  55,  6, 2.0f, 1, 1,  0, 2.8f, UnitClass.Foot,    0.6f, 12);
             Raider(UnitKind.FangRider,      50,  5, 1.8f, 0, 1,  0, 5.5f, UnitClass.Mounted, 1.0f, 15);
             Raider(UnitKind.Troll,         350, 25, 3.0f, 2, 3,  0, 1.8f, UnitClass.Giant,   1.8f, 60);
+            r[(int)UnitKind.Troll].Siege = true;
+            OtherPeoples(r);
             return r;
         }
 
         static BuildingRule[] MakeBuildings()
         {
-            var r = new BuildingRule[(int)BuildingKind.EnemyHut + 1];
+            var r = new BuildingRule[BuildingKinds];
             r[(int)BuildingKind.Hall] = new BuildingRule { Hp = 2400, Size = 12, Age = 1, PopGives = 10, DropPoint = true, Arrows = 3, ArrowDamage = 4, ArrowRange = 18 };
             r[(int)BuildingKind.House] = new BuildingRule { Wood = 30, Hp = 550, BuildSeconds = 25, Size = 6, Age = 1, PopGives = 5, Buildable = true };
             r[(int)BuildingKind.Storehouse] = new BuildingRule { Wood = 60, Hp = 600, BuildSeconds = 30, Size = 6, Age = 1, DropPoint = true, Buildable = true };
@@ -148,6 +158,8 @@ namespace CM.Core
             r[(int)BuildingKind.Watchtower] = new BuildingRule { Wood = 75, Gold = 50, Hp = 800, BuildSeconds = 40, Size = 4, Age = 2, Arrows = 1, ArrowDamage = 6, ArrowRange = 24, Buildable = true };
             r[(int)BuildingKind.WarTotem] = new BuildingRule { Hp = 1200, Size = 6, Age = 1 };
             r[(int)BuildingKind.EnemyHut] = new BuildingRule { Hp = 400, Size = 6, Age = 1, Xp = 30 };
+            OtherPeoples(r);
+            foreach (var b in Peoples.Buildings) r[(int)b.Kind].Role = b.Role;
             return r;
         }
 
@@ -170,22 +182,25 @@ namespace CM.Core
         {
             if (!Exists(kind)) return 0;
             ref readonly var r = ref Of(kind);
-            return resource == ResourceKind.Food ? r.Food : resource == ResourceKind.Wood ? r.Wood : resource == ResourceKind.Gold ? r.Gold : 0;
+            return resource == ResourceKind.Food ? r.Food : resource == ResourceKind.Wood ? r.Wood : resource == ResourceKind.Gold ? r.Gold : resource == ResourceKind.Stone ? r.Stone : 0;
         }
 
         public static int CostOf(BuildingKind kind, ResourceKind resource)
         {
             if (!Exists(kind)) return 0;
             ref readonly var r = ref Of(kind);
-            return resource == ResourceKind.Wood ? r.Wood : resource == ResourceKind.Gold ? r.Gold : 0;
+            return resource == ResourceKind.Food ? r.Food : resource == ResourceKind.Wood ? r.Wood : resource == ResourceKind.Gold ? r.Gold : resource == ResourceKind.Stone ? r.Stone : 0;
         }
 
         public static float AttackBonus(UnitKind attacker, UnitKind target)
         {
-            var c = Of(target).Class;
-            if (attacker == UnitKind.Spearman && c == UnitClass.Mounted) return 15;
-            if (attacker == UnitKind.Archer && c == UnitClass.Spear) return 3;
-            if (attacker == UnitKind.Rider && c == UnitClass.Ranged) return 3;
+            UnitClass c = Of(target).Class, own = Of(attacker).Class;
+            if (attacker < UnitKind.Skrit || attacker > UnitKind.Troll)      // the raiders of the first valley have no bonus
+            {
+                if (own == UnitClass.Spear && c == UnitClass.Mounted) return 15;
+                if (own == UnitClass.Ranged && c == UnitClass.Spear) return 3;
+                if (own == UnitClass.Mounted && c == UnitClass.Ranged) return 3;
+            }
             return 0;
         }
 
@@ -196,24 +211,5 @@ namespace CM.Core
             float S(float v) => odd ? (float)Math.Floor(v / CellSize) * CellSize + 1 : (float)Math.Floor(v / CellSize + 0.5f) * CellSize;
             return new V2(S(p.X), S(p.Z));
         }
-    }
-
-    public sealed class CampaignInfo
-    {
-        public string Id, Name; public Race Race; public int Missions; public bool Playable;
-        public string[] ValleyIds = Array.Empty<string>();      // the missions that exist now
-    }
-
-    /// The campaigns as data from the start (LEAD_DECISIONS.md). Only what is Playable can be started now. The races are in RaceText.
-    public static class Campaigns
-    {
-        public static readonly CampaignInfo[] All =
-        {
-            new CampaignInfo { Id = "harvest", Name = "The Last Light", Race = Race.Hearthfolk, Missions = 6, Playable = true, ValleyIds = new[] { "hearthmere" } },
-            new CampaignInfo { Id = "wood", Name = "Roots of Sorrow", Race = Race.Liraen, Missions = 6 },
-            new CampaignInfo { Id = "copper", Name = "Under the Grey Peaks", Race = Race.Dorrim, Missions = 6 },
-            new CampaignInfo { Id = "road", Name = "The Long Road South", Race = Race.Gorrak, Missions = 6 },
-            new CampaignInfo { Id = "everbanner", Name = "The Everbanner", Race = Race.Hearthfolk, Missions = 6 }
-        };
     }
 }

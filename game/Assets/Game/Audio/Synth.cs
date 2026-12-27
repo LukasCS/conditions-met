@@ -3,6 +3,7 @@
 // The same id always gives the same samples.
 using System;
 using System.Collections.Generic;
+using CM.Contracts;
 
 namespace CM.Audio
 {
@@ -15,7 +16,9 @@ namespace CM.Audio
         public float Seconds => Samples.Length / (float)(Channels * Rate);
     }
 
-    public static class Synth
+    /// This file: the first build and the tool box. Synth.Peoples.cs: units, work, buildings and specials of the peoples.
+    /// Synth.Air.cs: weather and places. Themes.cs: the music.
+    public static partial class Synth
     {
         public const int Rate = 44100;          // short sounds
         public const int LoopRate = 32000;      // long ambient loops
@@ -67,13 +70,20 @@ namespace CM.Audio
                 case "amb.valley": return Valley(r);
                 case "amb.river": return River(r);
                 case Children: return ChildrenPlaying(r);
-                default: return null;
+                default:
+                {
+                    if (Themes.Is(id)) return Themes.Make(id);
+                    Pcm second = MakePeoples(id, r) ?? MakeAir(id, r);
+                    if (second != null) return second;
+                    string other = StandIns.Sound(id);
+                    return other == null ? null : Make(other);
+                }
             }
         }
 
         /// True for the ids whose Make result is already a seamless loop.
         public static bool IsAmbient(string id) =>
-            id == "room.rain" || id == "room.hum" || id == "amb.valley" || id == "amb.river" || id == Children;
+            id == "room.rain" || id == "room.hum" || id == "amb.valley" || id == "amb.river" || id == Children || IsAir(id) || Themes.Is(id);
 
         /// The form that SetLoop repeats. A heart gets its pause between two beats, a breath the pause between two breaths.
         public static Pcm MakeLoop(string id)
@@ -677,10 +687,10 @@ namespace CM.Audio
 
         // ---------------------------------------------------------------- the tool box
 
-        enum Filter { Low, Band, High }
+        internal enum Filter { Low, Band, High }
 
         /// Fixed random numbers, seeded by the name of the sound.
-        sealed class Rng
+        internal sealed class Rng
         {
             uint state;
             public Rng(string seed)
@@ -699,7 +709,7 @@ namespace CM.Audio
         }
 
         /// State variable filter (topology preserving), safe when the frequency changes every sample.
-        struct Svf
+        internal struct Svf
         {
             float a, b;
             public float Run(float x, float cutoff, float q, int rate, Filter kind)
@@ -713,7 +723,7 @@ namespace CM.Audio
         }
 
         /// One channel that parts of a sound are added into.
-        sealed class Buf
+        internal sealed class Buf
         {
             public readonly float[] Samples;
             readonly int rate;
@@ -840,6 +850,13 @@ namespace CM.Audio
             {
                 var f = new Svf();
                 for (int i = 0; i < Samples.Length; i++) Samples[i] = f.Run(Samples[i], cutoff, 0.7f, rate, Filter.Low);
+            }
+
+            /// Takes away what is too deep to be heard, and any offset.
+            public void HighPass(float cutoff)
+            {
+                var f = new Svf();
+                for (int i = 0; i < Samples.Length; i++) Samples[i] = f.Run(Samples[i], cutoff, 0.7f, rate, Filter.High);
             }
 
             /// Soft limit: louder body without a higher peak.

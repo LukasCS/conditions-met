@@ -17,20 +17,23 @@ namespace CM.World
         readonly Vector3[] linePoints = new Vector3[(LineParts + 1) * 3], ringPoints = new Vector3[(RingParts + 1) * 3];
         readonly float[] ringGround = new float[RingParts + 1];
 
-        // splinters of glass in rows from south to north; a row rises when the line has passed it
-        sealed class Row { public Transform Shape; public float Z, Shown; }
-        readonly List<Row> rows = new List<Row>();
+        // Splinters of glass are one mesh. CM/Stone lifts each of them out of the ground when the line has passed its foot.
+        readonly List<float> feet = new List<float>();
+        GameObject splinters;
+        // At the edge of the glass (Climate.GlassEdge) the line runs through the play area: amount 0 = its northern border (z 256), 1 = its southern border.
+        readonly bool edge;
 
         Vector3 waveFrom; float waveAge = -1;
         Transform[] flowers; Vector3[] flowerPos;
 
+        bool set, healed; Vector4 last;
         public float Amount { get; private set; }
         public float LineZ { get; private set; }
         public float WaveRadius { get; private set; }
 
         public Fading(LandShape land, Store store, IArt art)
         {
-            this.land = land; this.store = store; this.art = art;
+            this.land = land; this.store = store; this.art = art; edge = land.Climate.Climate == CM.Core.Climate.GlassEdge;
             lineMaterial = store.Material(ShaderNames.Glow, " fading"); ringMaterial = store.Material(ShaderNames.Glow, " wave");
             lineMaterial.SetColor("_Color", new Color(0.62f, 0.72f, 0.86f, 1)); ringMaterial.SetColor("_Color", new Color(1f, 0.82f, 0.42f, 1));
             lineMesh = Ribbon("Grey line", LineParts, 0.75f); ringMesh = Ribbon("Wave", RingParts, 0.85f);
@@ -63,50 +66,44 @@ namespace CM.World
         void Splinters()
         {
             var parent = store.Group("Glass");
-            var material = store.Material(ShaderNames.Painted, " glass");
-            Color low = MeshBuilder.Hex(0x7F8790), high = MeshBuilder.Hex(0xDDE6EE);
-            float z = NearLine + 40;
-            for (int row = 0; z < FarLine; row++)
+            var m = MeshBuilder.Stone(Paint.Glass, 4, 0.05f, 0.9f);
+            Color low = MeshBuilder.Hex(0x66727E), high = MeshBuilder.Hex(0xDDE8F2);
+            void One(float x, float z, float size, int seed)
             {
-                float gap = Mathf.Lerp(14, 130, Mathf.InverseLerp(180, FarLine, z));
-                var m = new MeshBuilder();
-                int count = z < 330 ? 26 : 34;
-                float half = z < 330 ? 150 : Mathf.Lerp(260, 1100, Mathf.InverseLerp(330, FarLine, z));
-                for (int i = 0; i < count; i++)
+                float y = land.Height(x, z), turn = Noise.Pick(seed, 4) * 6; feet.Add(z);
+                m.More = new Vector4(x, y, z, size * 3.4f);
+                for (int k = 0; k < 3; k++)
+                {
+                    float a = turn + k * 2.1f; var o = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+                    m.Prism(new Vector3(x, y - size * 0.4f, z) + o * size * 0.5f, (Vector3.up + o * (0.2f + 0.25f * Noise.Pick(seed, k + 5))).normalized, size * (0.30f - k * 0.05f), size * (2.7f - k * 0.7f), 4 + (seed + k) % 2, low, high, a, 0.45f);
+                }
+            }
+            float z0 = edge ? 262 : NearLine + 40;
+            for (int row = 0; z0 < FarLine; row++)
+            {
+                float gap = Mathf.Lerp(14, 130, Mathf.InverseLerp(180, FarLine, z0)), half = z0 < 330 ? 150 : Mathf.Lerp(260, 1100, Mathf.InverseLerp(330, FarLine, z0));
+                for (int i = 0; i < (z0 < 330 ? 26 : 34); i++)
                 {
                     int seed = row * 211 + i;
-                    float x = 128 + (Noise.Pick(seed, 1) * 2 - 1) * half, pz = z + (Noise.Pick(seed, 2) - 0.5f) * gap;
+                    float x = 128 + (Noise.Pick(seed, 1) * 2 - 1) * half, z = z0 + (Noise.Pick(seed, 2) - 0.5f) * gap;
                     // no glass in the play area: nobody may stumble over something that is not in the rules
-                    if (LandShape.Outside(x, pz) < 3 || land.HasRiver && land.RiverDistance(x, pz, out _) < 9) continue;
-                    float size = Mathf.Lerp(0.6f, 1.6f, Noise.Pick(seed, 3)) * Mathf.Lerp(1.3f, 9, Mathf.InverseLerp(250, FarLine, z)), turn = Noise.Pick(seed, 4) * 6;
-                    float y = land.Height(x, pz);
-                    for (int k = 0; k < 3; k++)
-                    {
-                        float a = turn + k * 2.1f, lean = 0.5f;
-                        Vector3 foot = new Vector3(x + Mathf.Cos(a) * size * 0.5f, y - size * 0.4f, pz + Mathf.Sin(a) * size * 0.5f);
-                        int first = m.Points.Count;
-                        m.Cone(foot, size * (0.34f - k * 0.05f), size * (2.6f - k * 0.7f), 4, low, high, a);
-                        for (int p = first; p < m.Points.Count; p++)            // lean outwards
-                        {
-                            float up = m.Points[p].y - foot.y;
-                            m.Points[p] += new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * (up * lean * 0.5f);
-                        }
-                    }
+                    if (LandShape.Outside(x, z) < 7 || land.HasRiver && land.RiverDistance(x, z, out _) < 9) continue;
+                    One(x, z, Mathf.Lerp(0.6f, 1.6f, Noise.Pick(seed, 3)) * Mathf.Lerp(1.3f, 9, Mathf.InverseLerp(250, FarLine, z0)), seed);
                 }
-                if (m.Triangles.Count > 0)
-                {
-                    var shape = store.Show(m.ToMesh("Splinters"), material, parent, false).transform;
-                    shape.gameObject.SetActive(false);
-                    rows.Add(new Row { Shape = shape, Z = z });
-                }
-                z += gap;
+                z0 += gap;
             }
+            // Where the glass runs through the play area small needles come out of the ground, not higher than a knee: they stop nobody.
+            if (edge) for (int i = 0; i < 520; i++) if (land.RockAt(2 + 252 * Noise.Pick(i, 51), 2 + 252 * Noise.Pick(i, 52)) < 0.02f) One(2 + 252 * Noise.Pick(i, 51), 2 + 252 * Noise.Pick(i, 52), Mathf.Lerp(0.12f, 0.25f, Noise.Pick(i, 53)), i * 7 + 3);
+            var material = store.Material("CM/Stone", " glass"); splinters = store.Show(m.ToMesh("Splinters"), material, parent, false).gameObject;
+            splinters.SetActive(false);
         }
-
         /// 0 = no grey line, 1 = it has reached the enemy camp.
         public void Set(float amount01)
         {
-            Amount = Mathf.Clamp01(amount01);
+            float to = Mathf.Clamp01(amount01);
+            // called for every picture while the line comes: nothing to do when nothing moved
+            if (to == Amount && waveAge < 0 && set && !healed) { Ash(1); Shader.SetGlobalVector(ShaderNames.Fading, last); return; }
+            Amount = to; set = true; healed = false;
             if (waveAge >= 0) EndWave();
             Ash(1);
             if (flowers != null) foreach (var f in flowers) f.gameObject.SetActive(false);     // the old valley, before the victory
@@ -121,11 +118,12 @@ namespace CM.World
 
         void Apply()
         {
-            LineZ = Mathf.Lerp(FarLine, NearLine, Mathf.Pow(Amount, 0.55f));
-            float width = Mathf.Lerp(26, 220, Mathf.InverseLerp(NearLine, FarLine, LineZ)), strength = Noise.Step(0, 0.12f, Amount);
-            Shader.SetGlobalVector(ShaderNames.Fading, new Vector4(LineZ, width, strength, 0));
-            lineObject.SetActive(Amount > 0.005f);
-            if (Amount <= 0.005f) return;
+            bool there = edge && !healed || Amount > 0.005f;
+            LineZ = edge ? 256 * (1 - Amount) : Mathf.Lerp(FarLine, NearLine, Mathf.Pow(Amount, 0.55f));
+            float width = edge ? 24 : Mathf.Lerp(26, 220, Mathf.InverseLerp(NearLine, FarLine, LineZ)), strength = edge ? there ? 1 : 0 : Noise.Step(0, 0.12f, Amount);
+            last = new Vector4(LineZ, width, strength, 0); Shader.SetGlobalVector(ShaderNames.Fading, last);
+            lineObject.SetActive(there); if (splinters.activeSelf != there) splinters.SetActive(there);
+            if (!there) return;
             float high = Mathf.Clamp(LineZ * 0.012f, 2.2f, 16) * strength;
             for (int i = 0; i <= LineParts; i++)
             {
@@ -136,7 +134,7 @@ namespace CM.World
                 linePoints[i * 3] = new Vector3(x, y - 0.2f, z); linePoints[i * 3 + 1] = new Vector3(x, y + up * 0.22f, z); linePoints[i * 3 + 2] = new Vector3(x, y + up, z);
             }
             lineMesh.SetVertices(linePoints);
-            lineMesh.RecalculateBounds();
+            lineMesh.bounds = new Bounds(new Vector3(128, 60, LineZ), new Vector3(3400, 500, 400));
         }
 
         // ---------- victory ----------
@@ -202,7 +200,7 @@ namespace CM.World
             }
             // the wave puts the grey line out where it passes
             if (near) Apply(); else if (lineObject.activeSelf) lineObject.SetActive(false);
-            if (waveAge >= WaveSeconds) { EndWave(); Amount = 0; Ash(0); Apply(); }
+            if (waveAge >= WaveSeconds) { EndWave(); Amount = 0; healed = true; Ash(0); Apply(); }
         }
 
         void EndWave()
@@ -213,22 +211,9 @@ namespace CM.World
         }
 
         public bool WaveRuns => waveAge >= 0;
-        public int SplintersShown { get { int n = 0; foreach (var r in rows) if (r.Shape.gameObject.activeSelf) n++; return n; } }
+        public int SplintersShown { get { int n = 0; if (splinters.activeSelf) foreach (float z in feet) if (z > LineZ + 8) n++; return n; } }
 
-        public void Tick(float dt)
-        {
-            if (waveAge >= 0) MoveWave(dt);
-            foreach (var r in rows)
-            {
-                float target = Amount > 0.005f && r.Z > LineZ + 8 ? 1 : 0;
-                if (waveAge >= 0 && r.Z - waveFrom.z < WaveRadius) target = 0;
-                if (r.Shown == target) continue;
-                r.Shown = Mathf.MoveTowards(r.Shown, target, dt * 0.6f);
-                if (r.Shape.gameObject.activeSelf != r.Shown > 0) r.Shape.gameObject.SetActive(r.Shown > 0);
-                float deep = Mathf.Lerp(6, 34, Mathf.InverseLerp(200, FarLine, r.Z));
-                r.Shape.localPosition = Vector3.down * (deep * (1 - r.Shown) * (1 - r.Shown));
-            }
-        }
+        public void Tick(float dt) { if (waveAge >= 0) MoveWave(dt); }
 
         public static void ClearGlobals()
         {

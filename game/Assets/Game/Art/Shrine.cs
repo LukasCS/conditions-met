@@ -9,7 +9,7 @@ namespace CM.Art
     internal static class Shrine
     {
         static readonly Color Pale = P.Hex(0xB9AE9C), Dark = P.Hex(0x857D7C), Moss = P.Hex(0x7E9A48), GoldC = P.Hex(0xE8BE5C);
-        static Kit New(float grain) => new Kit { Grain = grain };
+        static Kit New(float grain) => new Kit { Grain = grain, Relief = 0.6f };
         static float R(int a, int b = 0, int c = 0) => Hash(a, b, c + 11);
         static Color Cut(int i, int j) => P.Mul(P.Mix(Pale, Dark, R(i, j) * 0.8f), 0.93f + 0.14f * R(i, j, 1));
         static float MossAt(Vector3 p, float low, float high) => Mathf.Clamp01((low - p.y) / (low - high) + 0.7f * Noise(p * 3.1f));
@@ -20,7 +20,7 @@ namespace CM.Art
         {
             const float top = 0.36f;
             var k = New(1.6f);
-            k.Use(P.Hex(0x4E5440)); k.Turn(36, 4.42f, 0, 4.42f, 0.09f, 4.07f, 0.09f, 4.07f, 0.21f, 3.72f, 0.21f, 3.72f, top - 0.025f, 0, top - 0.025f);      // dark joints with moss
+            k.Use(P.Hex(0x4E5440)); k.Turn(36, 4.36f, 0, 4.36f, 0.07f, 4.01f, 0.07f, 4.01f, 0.19f, 3.66f, 0.19f, 3.66f, top - 0.025f, 0, top - 0.025f);      // dark joints with moss
             void Ring3(float r0, float r1, int n, float y0, float y1, int seed, int steps, float turn)
             {
                 for (int i = 0; i < n; i++)

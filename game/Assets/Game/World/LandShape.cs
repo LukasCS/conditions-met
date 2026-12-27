@@ -1,5 +1,6 @@
-// The form of the land: heights, water level, and the colours painted on it. No game objects here.
-// Inside the play area (0..256) the heights are those of IValleyMap, only the river bed is made by this class.
+// The form of the land: heights, water level, and what the ground is made of. No game objects here. Safe to ask from several threads.
+// Inside the play area (0..256) the heights are those of IValleyMap. Two things differ, for the eye only: the river bed, and the floor of a
+// cave, which lies CaveDepth lower, so that the way under the mountain leads down. Everybody asks ToWorld for heights, so nobody floats.
 // Outside: steep wooded hills, foothills, and two ranges of mountains (180 to 420 m high) on every side.
 using CM.Core;
 using UnityEngine;
@@ -51,11 +52,24 @@ namespace CM.World
             return true;
         }
 
-        public LandShape(IValleyMap map, ValleyLook look, string valleyId = "")
+        readonly float hills;
+        readonly System.Collections.Generic.List<(Vector2 from, Vector2 way, float half, float high)> walls = new System.Collections.Generic.List<(Vector2, Vector2, float, float)>();     // ridges that end at the border go on outside
+        public const float CaveDepth = 6;
+        public ClimateLook Climate => Look.Climate;
+        public Circle[] Caves => valley == null ? System.Array.Empty<Circle>() : valley.Data.Caves;
+
+        public LandShape(IValleyMap map, string valleyId = "")
         {
-            Map = map; Look = look; seed = look.Seed;
+            Map = map;
             valley = LandOf(map, valleyId);
+            Look = ValleyLook.For(valleyId, valley); seed = Look.Seed; hills = Look.Climate.Hills;
             if (valley == null) return;
+            foreach (var r in valley.Data.Ridges)
+                foreach (var p in new[] { r.A, r.B })
+                {
+                    Vector2 way = p.X <= 1 ? Vector2.left : p.X >= Area - 1 ? Vector2.right : p.Z <= 1 ? Vector2.down : p.Z >= Area - 1 ? Vector2.up : Vector2.zero;
+                    if (way != Vector2.zero) walls.Add((new Vector2(p.X, p.Z), way, r.HalfWidth, r.H));
+                }
             var line = valley.RiverLine;
             px = new float[line.Count]; pz = new float[line.Count]; along = new float[line.Count];
             for (int i = 0; i < line.Count; i++)
@@ -65,6 +79,7 @@ namespace CM.World
             }
             RiverHalfWidth = valley.Data.RiverHalfWidth;
             lake = valley.Data.Lake;
+            if (!valley.HasBridge) return;
             var c = valley.Data.Crossings[(int)WaveWay.Bridge];
             hasBridge = true;
             bridgePos = new Vector2(c.X, c.Z);
@@ -74,6 +89,9 @@ namespace CM.World
             Vector2 a = bridgePos - bridgeAcross * BridgeHalfLength, b = bridgePos + bridgeAcross * BridgeHalfLength;
             bridgeA = valley.GroundBelow(a.x, a.y) + 0.05f; bridgeB = valley.GroundBelow(b.x, b.y) + 0.05f;
         }
+
+        /// Crossings before this number are bridges.
+        public int FirstFord => hasBridge ? 1 : 0;
 
         // ---------- river ----------
 
@@ -106,7 +124,7 @@ namespace CM.World
         public float FordAmount(float x, float z)
         {
             float amount = 0;
-            for (int i = 1; HasRiver && i < valley.Data.Crossings.Length; i++)
+            for (int i = FirstFord; HasRiver && i < valley.Data.Crossings.Length; i++)
             {
                 var c = valley.Data.Crossings[i];
                 amount = Mathf.Max(amount, 1 - Noise.Step(c.R - 0.5f, c.R + 3f, c.DistanceTo(x, z)));
@@ -123,7 +141,41 @@ namespace CM.World
             return Mathf.Sqrt(dx * dx + dz * dz);
         }
 
-        float MapGround(float x, float z) => valley != null ? valley.GroundBelow(x, z) : Map.HeightAt(x, z);
+        float MapGround(float x, float z) => valley != null ? valley.GroundBelow(x, z) - Sunk(x, z) : Map.HeightAt(x, z);
+
+        /// How much lower the floor of a cave is drawn.
+        public float Sunk(float x, float z)
+        {
+            float deep = 0;
+            foreach (var c in Caves) deep = Mathf.Max(deep, CaveDepth * (1 - Noise.Step(c.R - 17, c.R - 1, c.DistanceTo(x, z))));
+            return deep;
+        }
+
+        /// 1 where the rules have rock that nobody walks on, 0 two metres beside it.
+        public float RockAt(float x, float z)
+        {
+            if (valley == null) return 0;
+            float rock = 0;
+            foreach (var r in valley.Data.Ridges) rock = Mathf.Max(rock, 1 - Noise.Step(r.HalfWidth - 1.5f, r.HalfWidth + 1.8f, r.DistanceTo(x, z)));
+            foreach (var c in valley.Data.Rocks) rock = Mathf.Max(rock, 1 - Noise.Step(c.R - 1, c.R + 1.8f, c.DistanceTo(x, z)));
+            return rock;
+        }
+
+        // The mountain above a cave, and the walls of a pass, do not end at the border of the play area.
+        float Beyond(float x, float z, float e)
+        {
+            float h = 0;
+            foreach (var w in walls)
+            {
+                Vector2 d = new Vector2(x, z) - w.from; float along = Vector2.Dot(d, w.way); if (along < 0) continue;
+                float away = (d - w.way * along).magnitude, wide = w.half + along * 0.35f;
+                h = Mathf.Max(h, (w.high + along * 0.12f) * (0.75f + 0.5f * Noise.At(x, z, 17, seed + 77)) * (1 - Noise.Step(wide * 0.35f, wide + 5, away)) * (1 - Noise.Step(70, 150, along)) * Noise.Step(0, 24, along));
+                // The wall of the map gets round where it ends. What is missing there is filled up, so that no step stands on the border.
+                if (e < 40 && away < w.half + 5) h = Mathf.Max(h, (MapGround(Mathf.Clamp(x, 0, Area), Mathf.Clamp(z, 0, Area)) - MapGround(x, z)) * (1 - Noise.Step(12, 40, e)));
+            }
+            foreach (var c in Caves) h = Mathf.Max(h, (24 + 34 * Noise.At(x, z, 40, seed + 78)) * Noise.Step(1, 46, e) * (1 - Noise.Step(30, 120, c.DistanceTo(x, z) - c.R)));
+            return h;
+        }
 
         /// The ground that is drawn. Under the bridge it is the bed of the river.
         public float Height(float x, float z)
@@ -143,6 +195,8 @@ namespace CM.World
                 }
                 else h = MapGround(x, z);
                 if (valley == null) h += Noise.Step(1, 80, e) * (9 + 26 * Noise.At(x, z, 95, seed + 31));
+                if (hills != 1 && h > 0) h *= Mathf.Lerp(1, hills, Noise.Step(0, 70, e));
+                if (e < 190 && (walls.Count > 0 || Caves.Length > 0)) h += Beyond(x, z, e) * (HasRiver ? Noise.Step(RiverHalfWidth + 2, RiverHalfWidth + 16, RiverDistance(x, z, out _)) : 1);
                 float flat = 1;
                 foreach (var f in Look.Flat)
                 {
@@ -221,31 +275,26 @@ namespace CM.World
         public float Surface(float x, float z)
         {
             float h = Stand(x, z);
-            if (h > WaterLevel || !HasRiver) return h;
-            return RiverDistance(x, z, out _) < RiverHalfWidth + 6 || LakeDistance(x, z) < 25 ? WaterLevel : h;
+            if (h > WaterLevel || !HasRiver && !HasLake) return h;
+            return HasRiver && RiverDistance(x, z, out _) < RiverHalfWidth + 6 || LakeDistance(x, z) < 25 ? WaterLevel : h;
         }
 
-        // ---------- colours ----------
-
-        static Color Hex(int rgb) => new Color((rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f, 1).linear;
-        static readonly Color Grass = Hex(0x699B49), GrassLight = Hex(0x80A550), GrassDark = Hex(0x4B7C43), GrassDry = Hex(0xA9A05A), Wood = Hex(0x3C6A3E),
-            Floor = Hex(0x557A42), Dirt = Hex(0xA9855C), DirtDark = Hex(0x84623F), Sand = Hex(0xCDB88A), Bed = Hex(0x55705F), Rock = Hex(0x8C857C),
-            RockDark = Hex(0x655F6C), RockWarm = Hex(0xA39482), Snow = Hex(0xEEF1F6),
-            Wheat = Hex(0xD9B650), Cabbage = Hex(0x7FAE62), Earth = Hex(0x7A573A);
+        // ---------- what grows and lies here ----------
 
         /// How dense a wood is, 0..1. The trees outside the play area and the colour of the ground both follow it.
         public float Forest(float x, float z)
         {
             float e = Outside(x, z);
             if (e <= 0) return 0;
-            float n = Noise.Sum(x, z, 150, 3, seed + 91);
-            float f = Noise.Step(0.42f, 0.56f, n + 0.24f * (1 - Noise.Step(20, 95, e)));
+            float n = Noise.Sum(x, z, 150, 3, seed + 91), many = Climate.Woods;
+            float f = Noise.Step(many, many + 0.14f, n + 0.24f * (1 - Noise.Step(20, 95, e)));
             float begin = 2 + 30 * Noise.Step(0.35f, 0.8f, Noise.At(x, z, 38, seed + 93));     // the edge of the wood is never a straight line
             f *= Noise.Step(begin, begin + 5, e);
             if (HasRiver)
             {
-                f *= Noise.Step(RiverHalfWidth + 7, RiverHalfWidth + 17, RiverDistance(x, z, out _)) * Noise.Step(18, 40, LakeDistance(x, z));
+                f *= Noise.Step(RiverHalfWidth + 7, RiverHalfWidth + 17, RiverDistance(x, z, out _));
             }
+            if (HasLake) f *= Noise.Step(18, 40, LakeDistance(x, z));
             foreach (var spot in Look.Flat)
             {
                 float dx = x - spot.Pos.X, dz = z - spot.Pos.Z;
@@ -261,6 +310,7 @@ namespace CM.World
             foreach (var thing in Look.Things)
                 if (Mathf.Abs(x - thing.X) < 8 && Mathf.Abs(z - thing.Z) < 8) return 0;
             if (RoadDistance(x, z) < 5) f = 0;
+            foreach (var w in walls) { Vector2 d = new Vector2(x, z) - w.from; float s = Vector2.Dot(d, w.way); if (s > 0 && s < 70) f *= Noise.Step(w.half, w.half + 5, (d - w.way * s).magnitude); }
             return f;
         }
 
@@ -294,80 +344,97 @@ namespace CM.World
             return 1 - Noise.Step(spot.Radius - soft, spot.Radius + soft, Mathf.Sqrt(dx * dx + dz * dz));
         }
 
-        /// Colour as linear numbers. Hollow = above 0 in dips, below 0 on crests. Alpha = how much grass grows here.
-        public Color Colour(float x, float z, float h, float normalY, float hollow, bool fine)
+        /// What the ground is made of at one place. The parts are 0..1; what is left of 1 is the cover of the land (grass, moss, steppe).
+        public struct Soil
         {
+            public float Path, Rock, Floor, Shore, Grass;       // Grass = how much grass stands here
+            public Color Tint;                                  // light and warmth of the place, times the colour of the layer
+            void Less(float k) { Path *= k; Rock *= k; Floor *= k; Shore *= k; Grass *= k; }
+            public void AddPath(float a) { Less(1 - a); Path += a; }
+            public void AddRock(float a) { Less(1 - a); Rock += a; }
+            public void AddFloor(float a) { Less(1 - a); Floor += a; }
+            public void AddShore(float a) { Less(1 - a); Shore += a; }
+        }
+
+        static Color Hex(int rgb) => new Color((rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f, 1).linear;
+        static readonly Color Wheat = Hex(0xD9B650), Cabbage = Hex(0x7FAE62), Young = Hex(0x5E8A46);
+        static Color Over(Color want, Color have) => new Color(want.r / Mathf.Max(0.02f, have.r), want.g / Mathf.Max(0.02f, have.g), want.b / Mathf.Max(0.02f, have.b), 1);
+
+        /// Hollow = above 0 in dips, below 0 on crests. Fine = near the play area.
+        public Soil Ground(float x, float z, float h, float normalY, float hollow, bool fine)
+        {
+            var look = Climate;
             float e = Outside(x, z), big = Noise.Sum(x, z, 46, 3, seed + 7), small = fine ? Noise.Sum(x, z, 5.5f, 2, seed + 8) : 0.5f;
-            Color c = Color.Lerp(GrassDark, Grass, Noise.Step(0.25f, 0.5f, big));
-            c = Color.Lerp(c, GrassLight, Noise.Step(0.5f, 0.78f, big) * 0.8f);
-            c = Color.Lerp(c, GrassDry, Noise.Step(0.6f, 0.85f, Noise.At(x, z, 85, seed + 9)) * 0.45f);
-            float grass = 1;
+            var s = new Soil { Grass = 1 };
+            Color c = Color.Lerp(look.Dark, Color.white, Noise.Step(0.25f, 0.5f, big));
+            c = Color.Lerp(c, look.Bright, Noise.Step(0.5f, 0.78f, big) * 0.8f);
+            c = Color.Lerp(c, look.Dry, Noise.Step(0.58f, 0.85f, Noise.At(x, z, 85, seed + 9)) * 0.6f);
 
             if (e > 6)
             {
                 float forest = e < 1700 ? Forest(x, z) : 0;
-                c = Color.Lerp(c, Wood, forest * (fine ? 0.75f : 0.95f));
-                grass *= 1 - forest;
+                s.AddFloor(forest * (fine ? 0.85f : 0.95f));
+                if (!fine) c = Color.Lerp(c, c * 0.62f, forest);              // the shade under far trees that are not drawn one by one
             }
-            float under = UnderTrees(x, z);
-            c = Color.Lerp(c, Floor, under * 0.9f); grass *= 1 - 0.75f * under;
+            s.AddFloor(UnderTrees(x, z) * Noise.Step(0.2f, 0.6f, small * 0.6f + big * 0.5f) * 0.95f);
 
             float d = 1e9f;
             if (HasRiver)
             {
                 d = RiverDistance(x, z, out _);
-                float half = RiverHalfWidth, shore = 1 - Noise.Step(half * 1.25f, half * 1.85f, d + (small - 0.5f) * 4);
-                c = Color.Lerp(c, Sand, shore * 0.85f); grass *= 1 - shore;
-                float wet = 1 - Noise.Step(half * 0.75f, half * 1.1f, d);
-                c = Color.Lerp(c, Bed, wet * (1 - 0.65f * FordAmount(x, z)));
-                float toLake = LakeDistance(x, z);
-                if (toLake < 40)
-                {
-                    float beach = (1 - Noise.Step(0.1f, 1.6f, h + small * 0.5f)) * (1 - Noise.Step(6, 30, toLake + 22 * (big - 0.5f)));
-                    c = Color.Lerp(c, Sand, beach * 0.85f); grass *= 1 - beach;
-                    c = Color.Lerp(c, Bed, 1 - Noise.Step(-1.6f, -0.5f, h));
-                }
+                float half = RiverHalfWidth;
+                s.AddShore((1 - Noise.Step(half * 1.2f, half * 1.75f, d + (small - 0.5f) * 5)) * 0.95f);
+                c = Color.Lerp(c, new Color(0.62f, 0.70f, 0.66f), (1 - Noise.Step(half * 0.75f, half * 1.1f, d)) * (1 - 0.65f * FordAmount(x, z)));
+            }
+            float toLake = LakeDistance(x, z);
+            if (toLake < 40)
+            {
+                s.AddShore((1 - Noise.Step(0.1f, 1.6f, h + small * 0.5f)) * (1 - Noise.Step(6, 30, toLake + 22 * (big - 0.5f))) * 0.95f);
+                c = Color.Lerp(c, new Color(0.55f, 0.64f, 0.62f), 1 - Noise.Step(-1.6f, -0.5f, h));
             }
 
             if (fine || e < 420)
             {
-                float road = 1 - Noise.Step(0.9f, 2.3f, RoadDistance(x, z) + (small - 0.5f) * 1.5f);
-                road = Mathf.Max(road, Around(Look.Village, x, z, 7) * Noise.Step(0.3f, 0.62f, small * 0.7f + big * 0.4f) * 0.85f);
+                float road = 1 - Noise.Step(0.8f, 2.5f, RoadDistance(x, z) + (small - 0.5f) * 1.7f);
+                road = Mathf.Max(road, Around(Look.Village, x, z, 7) * Noise.Step(0.3f, 0.62f, small * 0.7f + big * 0.4f) * 0.9f);
                 if (d < RiverHalfWidth) road = 0;
-                c = Color.Lerp(c, Color.Lerp(DirtDark, Dirt, small), road * 0.85f); grass *= 1 - road;
-
-                grass *= 1 - Around(Look.Camp, x, z, 9) * 0.8f;     // the ash itself is painted by CM/Land, so that the victory can take it away
-
+                s.AddPath(road * 0.95f);
+                s.Grass *= 1 - Around(Look.Camp, x, z, 9) * 0.8f;     // the ash itself is painted by the shader, so that the victory can take it away
                 foreach (var f in Look.Fields)
                 {
                     float ax = Mathf.Abs(x - f.Pos.X), az = Mathf.Abs(z - f.Pos.Z);
                     if (ax > f.HalfX || az > f.HalfZ) continue;
                     float row = Mathf.PingPong(f.Rows90 ? x : z, 2) * 0.5f;
-                    c = Color.Lerp(Earth, f.Crop == 0 ? Wheat : f.Crop == 1 ? Cabbage : GrassDark, f.Crop == 0 ? 0.7f + 0.3f * row : f.Crop == 1 ? row : 0.7f * row);
-                    grass = 0;
+                    s = new Soil { Path = f.Crop == 0 ? 0.3f * (1 - row) : 1 - row * 0.9f };
+                    c = Over(f.Crop == 0 ? Wheat : f.Crop == 1 ? Cabbage : Young, look.Cover.Linear);
+                    c = Color.Lerp(c, Color.white * 0.8f, s.Path);
                 }
             }
 
-            // steep = rock, high = snow
+            // the floor of a cave is trodden earth and loose stones
+            foreach (var cave in Caves)
+            {
+                float under = 1 - Noise.Step(cave.R - 12, cave.R - 3, cave.DistanceTo(x, z) + 7 * (big - 0.5f));
+                if (under <= 0) continue;
+                s.AddPath(under); s.AddShore(under * Noise.Step(0.46f, 0.62f, small * 0.5f + big * 0.5f)); c = Color.Lerp(c, new Color(0.78f, 0.74f, 0.80f), under);
+            }
+
+            // rock: where the rules have it, on steep ground and high in the mountains
             float r = Mathf.Sqrt((x - 128) * (x - 128) + (z - 128) * (z - 128)), far = Noise.Step(500, 800, r);
             float bare = Noise.Step(Mathf.Lerp(0.80f, 0.90f, far), Mathf.Lerp(0.66f, 0.74f, far), normalY + (1 - far) * (0.02f + 0.3f * (small - 0.5f)));
-            float high = Noise.Step(120, 205, h + 46 * (big - 0.5f));
-            if (far > 0) bare = Mathf.Max(bare, high * far);
-            if (bare > 0)
-            {
-                float layer = Noise.At(x * 0.3f + z * 0.2f, h, 26, seed + 13);
-                Color rock = Color.Lerp(Color.Lerp(RockDark, Rock, 0.35f + 0.65f * layer), RockWarm, 0.45f * big);
-                c = Color.Lerp(c, rock, bare); grass *= 1 - bare;
-            }
-            float snow = Noise.Step(262, 335, h + 120 * (big - 0.5f)) * Noise.Step(0.6f, 0.84f, normalY);
-            if (snow > 0) { c = Color.Lerp(c, Snow, snow); grass *= 1 - snow; }
+            if (far > 0) bare = Mathf.Max(bare, Noise.Step(120, 205, h + 46 * (big - 0.5f)) * far);
+            if (e < 1) bare = Mathf.Max(bare * 0.8f, RockAt(x, z));
+            if (d < RiverHalfWidth + 3) bare *= 0.5f;
+            s.AddRock(bare);
+            if (bare > 0) c = Color.Lerp(c, Color.Lerp(new Color(0.80f, 0.80f, 0.86f), new Color(1.12f, 1.05f, 0.98f), Noise.At(x * 0.3f + z * 0.2f, h, 26, seed + 13)), bare);
 
-            // painted light: dips are darker and cooler, crests lighter; small brush marks
-            float shade = Mathf.Clamp(hollow, -1, 1);
-            float brush = 0.92f + 0.16f * small;
-            float light = brush * (shade > 0 ? 1 - 0.34f * shade : 1 - 0.14f * shade);
-            c = new Color(c.r * light, c.g * light, c.b * Mathf.Lerp(light, 1, 0.25f), Mathf.Clamp01(grass));
-            return c;
+            // painted light: dips are darker and cooler, crests lighter
+            float shade = Mathf.Clamp(hollow, -1, 1), light = shade > 0 ? 1 - 0.30f * shade : 1 - 0.13f * shade;
+            s.Tint = new Color(c.r * light, c.g * light, c.b * Mathf.Lerp(light, 1, 0.25f), 1);
+            return s;
         }
+
+        /// The colour of the cover of the land here, for the blades that grow out of it.
+        public Color CoverColour(in Soil s) => Climate.Cover.Linear * s.Tint;
     }
 }

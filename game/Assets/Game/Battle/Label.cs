@@ -39,7 +39,21 @@ namespace CM.Battle
 
         public void SetHeight(float letterHeight) { T.localScale = Vector3.one * (letterHeight / 0.72f); }
         /// Makes text only when it is new.
-        public void Set(string value) { if (value == shown) return; shown = value; text.text = value; }
+        public void Set(string value)
+        {
+            if (value == shown) return;
+            shown = value; text.text = value;
+            rows = 1; foreach (char c in value) if (c == '\n') rows++;
+        }
+        int rows = 1;
+
+        /// A dark plate behind centred words, so they can be read on snow, copper and grass.
+        public void Plate(QuadBatch air, float alpha = 0.6f)
+        {
+            if (shown == "") return;
+            float s = T.lossyScale.x, wide = (text.preferredWidth * 0.5f + 0.45f) * s, high = (rows * 0.58f + 0.2f) * s;
+            air.Plane(T.position + T.forward * (0.12f * s), T.right * wide, T.up * high, Paint.Night.With(alpha), Mark.Solid);
+        }
         public void Tint(Color32 color) { if (!text.color.Equals((Color)color)) text.color = color; }
         public void Fade(float alpha) { if (Mathf.Abs(text.alpha - alpha) > 0.01f) text.alpha = alpha; }
         public void Show(bool on) { if (T.gameObject.activeSelf != on) T.gameObject.SetActive(on); }

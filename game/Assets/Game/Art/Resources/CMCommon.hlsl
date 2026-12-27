@@ -16,6 +16,7 @@ struct Attributes
     float4 jointA : TEXCOORD1; float4 jointB : TEXCOORD2;
 #endif
     float4 extra : TEXCOORD3;
+    float4 tex : TEXCOORD4; float3 texN : TEXCOORD5;             // place in the material and its kind (CM.Art.Matter), direction in the material. A mesh without them: kind 0 or 1 = no picture
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -23,6 +24,7 @@ struct Varyings
 {
     float4 positionCS : SV_POSITION; float4 color : COLOR; float3 normalWS : TEXCOORD0; float3 positionWS : TEXCOORD1;
     float4 uvFogShine : TEXCOORD2; float4 brush : TEXCOORD3;     // brush: place in the model x strokes per metre; w = flash of a hit unit
+    float4 tex : TEXCOORD4; float3 texN : TEXCOORD5;
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
@@ -102,15 +104,37 @@ Varyings CMFinish(float3 p, float3 n, Attributes v)
     o.color = v.color;
     o.uvFogShine = float4(v.uv, ComputeFogFactor(o.positionCS.z), v.extra.x);
     o.brush = float4(v.positionOS.xyz * v.extra.z, 0);
+    o.tex = v.tex; o.texN = v.texN;
+    // Trees that CM.World has joined carry their material in uv: x = 100 x kind + place, y = place.
+    float kind = floor(v.uv.x * 0.01 + 0.5);
+    if (v.tex.w < 1.5 && kind > 1.5 && kind < 40) { o.tex = float4(v.uv.x - kind * 100, v.uv.y, 0, kind); o.texN = float3(0, 0, 1); }
     return o;
+}
+
+// Buildings carry a number like units (IArtMotion, MeshRenderer.SetShaderUserValue): bits 0-7 phase, 8-11 CM.Core.BuildingMotion, 12-13 side, 14-17 flash.
+// Colour group 1 = cloth in the colour of the side, 0 = as painted. A thing without a number has 0 everywhere and stays as it is.
+float CMLiving(inout float3 p, inout float4 colour, float group)
+{
+#ifdef CM_LIVING
+    uint user = unity_RendererUserValue; if (user == 0) return 0;
+    float phase = (user & 255) / 255.0; uint motion = (user >> 8) & 15, team = (user >> 12) & 3;
+    if (group == 1 && team > 0) colour.rgb = dot(colour.rgb, float3(0.3, 0.59, 0.11)) * (team == 2 ? float3(2.3, 0.45, 3.9) : float3(2.9, 0.20, 0.14));
+    float up = max(p.y, 0);
+    if (motion == 2) { float s = sin(phase * 6.2832), c = cos(phase * 6.2832); p.x += s * 0.0035 * up * up * exp2(-up * 0.06); p.z += c * 0.0016 * up * up * exp2(-up * 0.06); p.y += abs(s) * 0.02 * up * 0.2; }
+    else if (motion == 1 || motion == 3) { float k = sin(saturate(phase) * 3.1416); p.xz *= 1 - 0.05 * k * saturate(up * 0.3); p.x += sin(phase * 38 + up * 0.8) * 0.012 * up * k; p.y *= 1 + 0.05 * k; }
+    return ((user >> 14) & 15) / 15.0;
+#else
+    return 0;
+#endif
 }
 
 Varyings CMVertex(Attributes v)
 {
     UNITY_SETUP_INSTANCE_ID(v);
+    float flash = CMLiving(v.positionOS.xyz, v.color, v.extra.y);
     float3 p = TransformObjectToWorld(v.positionOS.xyz);
     p += CMBend(p, v.extra.w);
-    Varyings o = CMFinish(p, TransformObjectToWorldNormal(v.normalOS), v);
+    Varyings o = CMFinish(p, TransformObjectToWorldNormal(v.normalOS), v); o.brush.w = flash;
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
     return o;
 }
@@ -174,6 +198,33 @@ half3 CMLightAll(half3 c, float3 normal, float3 p, float4 positionCS, half shine
     return lit;
 }
 
+// ---- painted textures (Paintbox.cs) ----
+
+TEXTURE2D_ARRAY(_CMPaint); SAMPLER(sampler_CMPaint); float _CMPaintOn;
+
+// Tone, warmth and small height of the material, laid on from three sides. The height turns the normal through the slopes on the screen, so it
+// follows every bend of the model without a tangent.
+void CMSurface(Varyings i, inout half3 c, inout float3 n, inout half shine, half strength)
+{
+    float3 t = i.tex.xyz, tx = ddx(t), ty = ddy(t), px = ddx(i.positionWS), py = ddy(i.positionWS);
+    int layer = (int)(i.tex.w + 0.5) - 2;
+    if (layer < 0 || _CMPaintOn < 0.5) return;
+    float3 w = abs(i.texN) / max(length(i.texN), 1e-4); w = w * w * w; w = max(w - 0.02, 0); w /= max(dot(w, 1), 1e-4);
+    float relief = saturate(1 - 2.5 * (i.tex.w - floor(i.tex.w + 0.5))); half4 a = 0; float3 slope = 0;       // the part behind the point says how flat it is (Kit.Relief)
+    if (w.x > 0.01) { half4 s = SAMPLE_TEXTURE2D_ARRAY_GRAD(_CMPaint, sampler_CMPaint, t.zy, layer, tx.zy, ty.zy); a += s * w.x; slope += float3(0, s.b - 0.5, s.g - 0.5) * w.x; }
+    if (w.y > 0.01) { half4 s = SAMPLE_TEXTURE2D_ARRAY_GRAD(_CMPaint, sampler_CMPaint, t.xz, layer, tx.xz, ty.xz); a += s * w.y; slope += float3(s.g - 0.5, 0, s.b - 0.5) * w.y; }
+    if (w.z > 0.01) { half4 s = SAMPLE_TEXTURE2D_ARRAY_GRAD(_CMPaint, sampler_CMPaint, t.xy, layer, tx.xy, ty.xy); a += s * w.z; slope += float3(s.g - 0.5, s.b - 0.5, 0) * w.z; }
+    slope *= relief; strength *= 0.55 + 0.45 * relief;
+    c *= lerp(1, a.r * 2, strength) * lerp(half3(0.90, 0.97, 1.10), half3(1.10, 1.02, 0.88), a.a);
+    shine *= 0.55 + 0.9 * a.r;
+    // metres of height for one step over the screen
+    float size = sqrt((dot(px, px) + dot(py, py)) / max(dot(tx, tx) + dot(ty, ty), 1e-12));
+    float hx = dot(slope, tx) * 4 * size, hy = dot(slope, ty) * 4 * size, len = max(length(n), 1e-4); float3 m = n / len;
+    float3 r1 = cross(py, m), r2 = cross(m, px); float det = dot(px, r1);
+    float3 turned = abs(det) * m - sign(det) * (hx * r1 + hy * r2) * strength;
+    if (dot(turned, turned) > 1e-20) n = normalize(turned) * len;
+}
+
 // Everything that is not land, water or sky.
 half4 CMPaintedColour(Varyings i, half3 tint, half glow, half grey)
 {
@@ -181,11 +232,12 @@ half4 CMPaintedColour(Varyings i, half3 tint, half glow, half grey)
     float3 b = i.brush.xyz;
     // Broad brush strokes, longer upwards than sideways. The two sizes keep it from looking like a pattern.
     half stroke = CMNoise(b * float3(1, 0.4, 1)) * 0.65 + CMNoise(b * float3(3.1, 1.1, 3.1) + 7) * 0.35;
-    c *= dot(abs(b), 1) > 0 ? 0.86 + 0.28 * stroke : 1;
+    c *= dot(abs(b), 1) > 0 ? (i.tex.w > 1.5 ? 0.94 + 0.12 * stroke : 0.86 + 0.28 * stroke) : 1;
+    float3 normal = i.normalWS; half shine = i.uvFogShine.w; CMSurface(i, c, normal, shine, 0.85);
     half fade = max(grey, CMFadingAt(i.positionWS));
     c = CMGrey(c, fade);
     half shines = saturate(1 - i.color.a) * (1 - fade * 0.7);
-    half3 lit = CMLightAll(c, i.normalWS, i.positionWS, i.positionCS, i.uvFogShine.w + fade * 0.25);
+    half3 lit = CMLightAll(c, normal, i.positionWS, i.positionCS, shine + fade * 0.25);
     lit = lerp(lit, c * 1.25, shines);
     lit += glow * half3(1.0, 0.45, 0.11) * (0.10 + 0.35 * pow(1 - saturate(dot(normalize(i.normalWS), GetWorldSpaceNormalizeViewDir(i.positionWS))), 2)) + glow * c * 0.6;
     lit = lerp(lit, half3(1, 0.55, 0.4), i.brush.w * 0.75);

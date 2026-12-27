@@ -10,7 +10,7 @@ nothing is ever played through the speakers. They sound like a machine and must 
 
 Files: game/Assets/Game/Audio/Resources/Voice/<line id>.wav, with the mark CM-TEMP-VOICE inside.
 A file without the mark is a real recording: this tool never changes or deletes it.
-Lines: CM.Core.StoryText. Run it again after the story lines change. Unity imports the files at its next start.
+Lines: CM.Core.StoryText, and the lines of CM.Core.CampaignText that Ysmere speaks (c.*). Run it again after the story lines change. Unity imports the files at its next start.
 #>
 param([switch]$Force, [switch]$List, [switch]$CheckPublic, [switch]$Remove)
 $ErrorActionPreference = 'Stop'
@@ -50,6 +50,8 @@ if ($Remove) {
 $core = Join-Path $root 'game/Assets/Game/Core/Story'
 Add-Type -Path (Join-Path $core 'StoryText.cs')
 $lines = [CM.Core.StoryText]::AllIds | ForEach-Object { [pscustomobject]@{ Id = $_; Text = [CM.Core.StoryText]::Get($_) } }
+Add-Type -Path (Join-Path $core 'CampaignText.cs')
+$lines = @($lines) + @([CM.Core.CampaignText]::AllIds | Where-Object { $_ -like 'c.*' } | ForEach-Object { [pscustomobject]@{ Id = $_; Text = [CM.Core.CampaignText]::Find($_) } })
 
 # The caption keeps the spelling of the owner. The voice says the normal words.
 function Get-Spoken([string]$Text) { $Text -creplace '\bu\b', 'you' -creplace '\blvl\b', 'level' -creplace '\bIm\b', "I'm" -creplace '\bdont\b', "don't" }
@@ -59,7 +61,7 @@ function Get-Spoken([string]$Text) { $Text -creplace '\bu\b', 'you' -creplace '\
 function Get-Speaker([string]$Id) {
     if ($Id -like 'n.*') { return @{ Voice = 'Microsoft David Desktop'; Rate = -1 } }
     if ($Id -like 'thought.*') { return @{ Voice = 'Microsoft David Desktop'; Rate = -2 } }
-    if ($Id -like 'g.*' -or $Id -like 'goddess.*') { return @{ Voice = 'Microsoft Zira Desktop'; Rate = -2 } }
+    if ($Id -like 'g.*' -or $Id -like 'goddess.*' -or $Id -like 'c.*') { return @{ Voice = 'Microsoft Zira Desktop'; Rate = -2 } }
     if ($Id -in 'letters.1', 'letters.2') { return @{ Voice = 'Microsoft Zira Desktop'; Rate = 0; Effect = 'System' } }
     $null
 }

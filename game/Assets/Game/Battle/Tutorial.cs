@@ -36,13 +36,14 @@ namespace CM.Battle
 
         void ShowText(bool on) { title.Show(on); hint.Show(on); count.Show(on); }
 
-        public void Begin(V2 hall)
+        /// call: the villagers come to the front. Not when he goes on from a save, they may be at work.
+        public void Begin(V2 hall, bool call = true)
         {
             Running = true; Step = 0; clock = 0;
             ghostMain = new GhostHand(field.Main, field.AtRig, field.S.Art);
             ghostOff = new GhostHand(field.Off, field.AtRig, field.S.Art);
             PlaceStraw(hall);
-            CallVillagers(hall);
+            if (call) CallVillagers(hall);
             Remember();
             boardSet = false;
         }
@@ -51,7 +52,7 @@ namespace CM.Battle
         void CallVillagers(V2 hall)
         {
             var ids = new System.Collections.Generic.List<int>();
-            foreach (UnitView v in field.Units.All) if (v.Alive && v.Team == Team.Player && v.Kind == UnitKind.Villager) ids.Add(v.Id);
+            foreach (UnitView v in field.Units.All) if (v.Alive && v.Team == Team.Player && Facts.Worker(v.Kind)) ids.Add(v.Id);
             if (ids.Count > 0) field.Order(new Command { Type = CommandType.Move, Units = ids.ToArray(), Point = new V2(hall.X + 10, hall.Z - 11) }, field.LastSide);
         }
 
@@ -155,6 +156,14 @@ namespace CM.Battle
                 return;
             }
             Show();
+        }
+
+        /// The player knows it already: the war begins as after the last lesson.
+        public void Skip()
+        {
+            if (!Running) return;
+            End(); Step = Steps;
+            field.Order(new Command { Type = CommandType.TutorialDone }, field.LastSide);
         }
 
         /// Ends without the rest (the first raiders come, or a return to an anchor).
@@ -274,7 +283,7 @@ namespace CM.Battle
             UnitView best = null; float most = float.MaxValue;
             foreach (UnitView v in field.Units.All)
             {
-                if (!v.Alive || v.Team != Team.Player || v.Kind != UnitKind.Villager || v.Held) continue;
+                if (!v.Alive || v.Team != Team.Player || !Facts.Worker(v.Kind) || v.Held) continue;
                 float d = (v.Now - field.Eyes).sqrMagnitude * (v == shownVillager ? 0.8f : 1);
                 if (d < most) { most = d; best = v; }
             }
@@ -306,7 +315,7 @@ namespace CM.Battle
         {
             if (houseFound) return housePlace;
             houseFound = true;
-            BuildingView hall = field.Buildings.FindKind(BuildingKind.Hall, Team.Player);
+            BuildingView hall = field.Buildings.FindRole(BuildingRole.Hall, Team.Player);
             V2 h = hall != null ? hall.Pos : new V2(60, 60);
             for (int i = 0; i < 40; i++)
             {

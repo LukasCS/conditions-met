@@ -13,6 +13,7 @@ namespace CM.Player
         public Vector3 PinchPoint, AimFrom, AimWay = Vector3.forward;
         public float Pinch;
         public bool Fist, Flat;             // seen fingers
+        public bool Finger;                 // seen fingers: the index finger alone is stretched
         public bool Grip;                   // side button of a controller
         public bool Primary, Secondary;     // X A and Y B
         public bool Menu;

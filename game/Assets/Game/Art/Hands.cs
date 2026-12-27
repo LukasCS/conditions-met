@@ -82,7 +82,10 @@ namespace CM.Art
                 Vector3 b = q[i + 1];
                 float ra = c == 0 ? Thick[0][i] : Thick[c][i], rb = c == 0 ? Thick[0][i + 1] : Thick[c][i + 1];
                 if (i + 2 == n) { rb = Thick[c][3]; b -= (b - q[i]).normalized * rb; }
-                d = Sdf.Join(d, Sdf.Rod(p, q[i], b, ra * 0.97f, rb), 0.003f);
+                d = Sdf.Join(d, Sdf.Rod(p, q[i], b, ra * 0.92f, rb * (i + 2 == n ? 1 : 0.95f)), 0.003f);
+                if (i > 0) d = Sdf.Join(d, Sdf.Ball(p, q[i] + j[First(c) + 1 + i].up * (ra * 0.10f), ra * 1.00f), 0.003f);                                              // a joint is thicker than the bone
+                if (i + 2 < n) d = Sdf.Join(d, Sdf.Ball(p, Vector3.Lerp(q[i], b, 0.52f) - j[First(c) + 1 + i].up * (ra * 0.22f), ra * 0.84f), 0.005f);                    // soft inside of the finger
+                else d = Sdf.Join(d, Sdf.Ball(p, b - (b - q[i]).normalized * (rb * 0.45f) - j[First(c) + 1 + i].up * (rb * 0.16f), rb * 0.98f), 0.004f);                 // finger pad
             }
             return d;
         }
@@ -102,6 +105,11 @@ namespace CM.Art
             float d = Sdf.Rod(q, V(-0.009f, -0.002f, -0.120f), V(-0.008f, -0.002f, -0.050f), 0.0195f, 0.0175f);
             d = Sdf.Join(d, Sdf.Rod(q, V(0.013f, -0.002f, -0.120f), V(0.013f, -0.002f, -0.050f), 0.0185f, 0.0165f), 0.014f);
             for (int f = 0; f < 4; f++) d = Sdf.Join(d, Sdf.Rod(q, Roots[f] + V(0, -0.003f, -0.006f), Knuckles[f] + V(0, -0.0035f, -0.002f), 0.0142f, 0.0126f), 0.013f);
+            for (int f = 0; f < 4; f++)
+            {
+                d = Sdf.Join(d, Sdf.Rod(q, Vector3.Lerp(Roots[f], Knuckles[f], 0.12f) + V(0, 0.0088f, 0), Knuckles[f] + V(0, 0.0068f, -0.006f), 0.0018f, 0.0026f), 0.006f);          // the strings under the skin
+                d = Sdf.Join(d, Sdf.Egg(q, Knuckles[f] + V(0, 0.0036f, -0.0010f), V(0.0082f, 0.0084f, 0.0092f)), 0.005f);
+            }
             d = Sdf.Join(d, Sdf.Rod(p, root[0] + V(0.004f, 0, 0), chain[0][0], 0.0175f, Thick[0][0]), 0.016f);       // ball of the thumb
             d = Sdf.Join(d, Sdf.Egg(q, V(0.026f, -0.0105f, -0.022f), V(0.015f, 0.013f, 0.032f)), 0.012f);
             return Sdf.Cut(d, Sdf.Egg(q, V(0.004f, -0.034f, 0.000f), V(0.018f, 0.018f, 0.026f)), 0.012f);                  // hollow of the hand
@@ -179,7 +187,7 @@ namespace CM.Art
             return Quaternion.FromToRotation(Vector3.up, n) * Quaternion.Euler(0, turn, 0);
         }
 
-        static readonly float[] Xs = Kit.Lines(-0.106f, 0.066f, 0.0048f), Ys = Kit.Lines(-0.050f, 0.032f, 0.0046f), Zs = Kit.Lines(-0.040f, 0.210f, 0.0064f);
+        static readonly float[] Xs = Kit.Lines(-0.106f, 0.066f, 0.0037f), Ys = Kit.Lines(-0.050f, 0.032f, 0.0036f), Zs = Kit.Lines(-0.040f, 0.210f, 0.0044f);
 
         // A strip round the palm that lies on the skin. n = its direction across, deg 0 = back of the hand. more = height at the middle.
         void Wrap(Kit k, Vector3 centre, Vector3 n, float half, float more, Func<float, Color> colour, float from = -180, float to = 180, bool twoSided = false, float flare = 0)
@@ -206,7 +214,7 @@ namespace CM.Art
             for (int i = 0; i < 26; i++) m.Bones.Add(new Bone { Name = ((HandJoint)i).ToString(), Pos = h.j[i].position, Rot = h.j[i].rotation });
             switch (look)
             {
-                case Look.Plain: h.Flesh(k, h.SkinColour); h.Nails(k, P.Hex(0xF2C4AE)); Sleeve(k); break;
+                case Look.Plain: h.Flesh(k, h.SkinColour); h.Nails(k, NailPink); h.Creases(k); Sleeve(k); break;
                 case Look.Wind: h.Wind(k); break;
                 case Look.Soil: h.Soil(k); break;
                 case Look.Cloth: h.Cloth(k); break;
@@ -242,7 +250,44 @@ namespace CM.Art
         static void Cuff(Kit k, Color cloth, Color edge)
         {
             using (k.At(V(0, 0, 0.000f), Quaternion.Euler(-90, 0, 0), V(1.18f, 1, 0.92f)))
-            { k.Use(edge); k.Turn(18, 0.0245f, 0, 0.0285f, 0.0005f, 0.0290f, 0.003f, 0.0282f, 0.0055f); k.Use(cloth); k.Turn(18, 0.0278f, 0.005f, 0.0284f, 0.020f, 0.0296f, 0.036f, 0.0285f, 0.039f, 0, 0.0385f); }
+            { k.Use(edge); k.Turn(18, 0.0245f, 0, 0.0285f, 0.0005f, 0.0290f, 0.003f, 0.0282f, 0.0055f); k.Use(cloth); k.Turn(18, 0.0278f, 0.005f, 0.0284f, 0.020f, 0.0296f, 0.036f); Closed(k, 0.0293f, 0.0355f, cloth); }
+        }
+
+        static readonly Color NailPink = P.Hex(0xEBA892);
+
+        /// Fine lines of the skin: over the joints of the fingers, and the three long lines of the palm.
+        void Creases(Kit k)
+        {
+            Color line = P.Hex(0xC98263); float keep = k.Keep; k.Keep = 9; k.Use(line, 0.12f); k.As(Matter.Skin);
+            void Line(Vector3[] at, Vector3 way, float width)
+            {
+                // Each point is pushed down along "way" until it lies on the skin.
+                int n = at.Length - 1; var on = new Vector3[at.Length]; for (int i = 0; i <= n; i++) { Vector3 q = at[i] - way * 0.03f; for (int s = 0; s < 30; s++) q += way * (Skin(q) * 0.85f); on[i] = q - way * 0.00036f; }
+                k.Sheet(n, 1, (u, v) => { int i = Mathf.RoundToInt(u * n); Vector3 along = (on[Mathf.Min(n, i + 1)] - on[Mathf.Max(0, i - 1)]).normalized; return on[i] + Vector3.Cross(way, along) * ((v - 0.5f) * width * Mathf.Sin(Mathf.PI * (0.08f + 0.84f * u))); }, true);
+            }
+            for (int c = 0; c < 5; c++)
+                for (int i = 1; i + 1 < chain[c].Length; i++)
+                {
+                    Pose p = j[First(c) + 1 + i]; float r = c == 0 ? Thick[0][i] : Thick[c][i];
+                    for (int s = -1; s <= 1; s++) { var at = new Vector3[6]; for (int n = 0; n < 6; n++) { float a = (n / 5f - 0.5f) * (s == 0 ? 1.7f : 1.3f); at[n] = p.position + p.right * (Mathf.Sin(a) * r) + p.forward * (s * r * 0.24f + (s == 0 ? 0 : s * 0.0007f * Mathf.Cos(a * 2))); } Line(at, -p.up, 0.0008f); }
+                    { var at = new Vector3[6]; for (int n = 0; n < 6; n++) at[n] = p.position + p.right * (Mathf.Sin((n / 5f - 0.5f) * 1.9f) * r); Line(at, p.up, 0.0009f); }
+                }
+            Vector3[] Palmar(params float[] xz) { var at = new Vector3[xz.Length / 2]; for (int i = 0; i < at.Length; i++) at[i] = V(xz[i * 2], 0, xz[i * 2 + 1]) - Wrist; return at; }
+            Line(Palmar(-0.031f, 0.012f, -0.022f, 0.008f, -0.013f, 0.000f, -0.007f, -0.012f, -0.004f, -0.026f, -0.005f, -0.040f), Vector3.up, 0.0013f);
+            Line(Palmar(-0.031f, 0.014f, -0.020f, 0.012f, -0.008f, 0.007f, 0.006f, 0.000f, 0.018f, -0.008f, 0.028f, -0.018f), Vector3.up, 0.0012f);
+            Line(Palmar(0.043f, 0.004f, 0.032f, 0.006f, 0.020f, 0.012f, 0.008f, 0.018f, -0.004f, 0.022f, -0.012f, 0.029f), Vector3.up, 0.0012f);
+            k.Keep = keep;
+        }
+
+        /// The end of a sleeve: runs on up the arm, becomes narrow and is closed like a sack. No cut edge, no hole.
+        static void Closed(Kit k, float radius, float from, Color cloth, float length = 0.055f)
+        {
+            k.Use(cloth, 0.05f); k.As(Matter.Cloth);
+            k.Sheet(22, 9, (u, v) =>
+            {
+                float a = u * Mathf.PI * 2, s = v * 1.02f, r = radius * (1 + 0.10f * Mathf.Sin(Mathf.Min(1, s) * 2.4f)) * Mathf.Sqrt(Mathf.Max(0, 1 - Mathf.Pow(Mathf.Min(1, s), 5))) * (1 + 0.030f * Mathf.Sin(a * 3 + s * 9) * Mathf.Sin(Mathf.PI * Mathf.Min(1, s)));
+                return V(Mathf.Cos(a) * r, from + length * Mathf.Min(1, s), Mathf.Sin(a) * r);
+            }, true, (u, v) => P.Mul(cloth, 1 - 0.35f * v * v));
         }
 
         void Nails(Kit k, Color colour)
@@ -252,23 +297,30 @@ namespace CM.Art
             {
                 Pose tip = j[First(c) + chain[c].Length]; float r = Thick[c][3];
                 using (k.At(tip.position, tip.rotation))
-                    k.Sheet(5, 4, (u, v) =>
+                    k.Sheet(6, 8, (u, v) =>
                     {
                         float a = (u - 0.5f) * (c == 0 ? 1.45f : 1.95f) * (1 - 0.35f * Mathf.Pow(Mathf.Abs(v * 2 - 1), 3)), rr = r * (c == 0 ? 1.24f : 1.15f);
                         return V(Mathf.Sin(a) * rr, Mathf.Cos(a) * rr - r * 0.06f - r * 0.32f * v * v, Lerp(-r * 1.95f, -r * 0.02f, v));
-                    }, false, (u, v) => P.Mix(colour, P.White, v > 0.9f ? 0.6f : 0.05f));
+                    }, false, (u, v) => v > 0.9f ? P.Mix(colour, P.White, 0.55f) : v < 0.1f ? P.Mix(colour, P.White, 0.28f) : P.Mul(colour, 1.02f - 0.10f * Mathf.Abs(u * 2 - 1)));
             }
         }
 
         // Cuff of the grey hooded jacket that he wore in his room.
         static void Sleeve(Kit k)
         {
-            Color c = P.Hex(0x4A5070);
+            Color c = P.Hex(0x4A5070), rib = P.Hex(0x3C4160); const float end = 0.150f;
             using (k.At(V(0, 0, 0.004f), Quaternion.Euler(-90, 0, 0), V(1.18f, 1, 0.92f)))
             {
-                k.Use(c); k.Turn(new[] { new Vector2(0.0265f, -0.001f), new Vector2(0.0305f, 0.0f), new Vector2(0.0315f, 0.004f), new Vector2(0.0315f, 0.022f), new Vector2(0.0305f, 0.026f), new Vector2(0.0355f, 0.031f), new Vector2(0.0385f, 0.045f), new Vector2(0.0380f, 0.082f), new Vector2(0.0f, 0.084f) }, 18,
-                    t => t < 0.33f ? P.Mul(c, 0.82f) : t < 0.36f ? P.Mul(c, 0.55f) : t > 0.99f ? P.Black : c);
-                k.Use(P.Mul(c, 0.65f)); for (int i = 0; i < 18; i++) using (k.At(Polar(i * 20 + 10, 0.0316f, 0.013f), V(0, i * 20 + 10, 0))) k.Box(default, V(0.0022f, 0.018f, 0.0012f));
+                k.Use(rib); k.As(Matter.Cloth);         // knitted band: every second row of stitches lies deeper
+                k.Sheet(52, 6, (u, v) => { int i = Mathf.RoundToInt(u * 52) % 52; float a = i / 52f * Mathf.PI * 2, r = (v < 0.01f ? 0.0262f : v < 0.2f ? 0.0302f : v < 0.36f ? 0.0312f : 0.0312f - 0.0009f * Mathf.Sin((v - 0.36f) * 4)) - (i % 2 == 0 && v > 0.01f ? 0.0013f : 0); return V(Mathf.Cos(a) * r, v < 0.01f ? 0.0025f : 0.028f * (v - 0.16f) / 0.84f, Mathf.Sin(a) * r); }, true, (u, v) => P.Mul(rib, Mathf.RoundToInt(u * 52) % 2 == 0 ? 0.70f : 1.10f));
+                k.Use(c); k.As(Matter.Cloth);           // the sleeve: full over the band, folds, closed at the end
+                k.Sheet(30, 26, (u, v) =>
+                {
+                    float a = u * Mathf.PI * 2, y = 0.0255f + (end - 0.0255f) * v, s = (y - 0.0255f) / 0.02f, r = Lerp(0.0296f, 0.0375f, Ease(Mathf.Clamp01(s))) + 0.0035f * v;
+                    r += Mathf.Clamp01(s) * (0.0013f * Mathf.Sin(y * 230 + 1.6f * Mathf.Sin(a * 2 + 0.6f)) * (1 - v) + 0.0011f * Mathf.Sin(a * 3 + y * 60));
+                    r *= Mathf.Sqrt(Mathf.Max(0, 1 - Mathf.Pow(Mathf.Clamp01((v - 0.62f) / 0.38f), 2.6f)));
+                    return V(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r);
+                }, true, (u, v) => P.Mul(c, (1 + 0.10f * Mathf.Sin((0.0255f + (end - 0.0255f) * v) * 230 + 1.6f * Mathf.Sin(u * Mathf.PI * 4 + 0.6f))) * (1 - 0.30f * Mathf.Clamp01(v * 2 - 1))));
             }
         }
 
@@ -341,7 +393,7 @@ namespace CM.Art
             using (k.At(V(0, 0, -0.006f), Quaternion.Euler(-90, 0, 0), V(1.18f, 1, 0.92f)))
             {
                 for (int i = 0; i < 2; i++) { var path = new Vector3[25]; for (int s = 0; s <= 24; s++) path[s] = Polar(s * 15, 0.0285f + 0.0022f * Mathf.Sin(s * Mathf.PI / 2 + i * Mathf.PI), 0.004f + 0.0045f * Mathf.Cos(s * Mathf.PI / 2 + i * Mathf.PI)); k.Use(i == 0 ? a : b); k.Tube(path, t => 0.0042f, 5, null, 1, Vector3.up, false); }
-                k.Use(P.Mul(a, 0.6f)); k.Turn(14, 0.024f, 0.004f, 0.029f, 0.006f, 0.030f, 0.030f, 0, 0.032f);
+                k.Use(P.Mul(a, 0.6f)); k.Turn(14, 0.024f, 0.004f, 0.029f, 0.006f, 0.030f, 0.030f); Closed(k, 0.0297f, 0.0295f, P.Mul(a, 0.6f), 0.045f);
             }
         }
 
@@ -349,14 +401,14 @@ namespace CM.Art
 
         void Cloth(Kit k)
         {
-            Flesh(k, SkinColour); Nails(k, P.Hex(0xF2C4AE));
+            Flesh(k, SkinColour); Nails(k, NailPink); Creases(k);
             Color red = P.Hex(0xB0302A), dark = P.Hex(0x86222A);
             void Strip(float z, float tilt, float half, float more, Color c) { k.Use(c, 0.08f); Wrap(k, V(0.004f, 0, z), Quaternion.Euler(0, tilt, 0) * Vector3.forward, half, more, v => P.Mul(c, 1.05f - 0.42f * Mathf.Pow(Mathf.Abs(v * 2 - 1), 3))); }
             Strip(0.0560f, 11, 0.0105f, 0.0022f, red); Strip(0.0290f, -15, 0.0100f, 0.0032f, dark);
             for (int c = 0; c < 5; c++) { k.Use(c % 2 == 0 ? red : dark, 0.08f); Band(k, c, 0, c == 0 ? 0.30f : 0.36f, 0.58f, 0.0016f); k.Use(c % 2 == 0 ? dark : red, 0.08f); Band(k, c, 0, 0.56f, 0.82f, 0.0022f); }
             // Wrap round the wrist with a loose end.
             using (k.At(V(0, 0, 0.004f), Quaternion.Euler(-90, 0, 0), V(1.18f, 1, 0.92f)))
-                for (int i = 0; i < 4; i++) { k.Use(i % 2 == 0 ? red : dark, 0.08f); k.Turn(16, 0.024f, i * 0.0115f - 0.001f, 0.0272f + 0.001f * (i % 2), i * 0.0115f, 0.0280f + 0.001f * (i % 2), i * 0.0115f + 0.006f, 0.0272f, i * 0.0115f + 0.013f, i == 3 ? 0 : 0.024f, i * 0.0115f + 0.0135f); }
+                for (int i = 0; i < 4; i++) { k.Use(i % 2 == 0 ? red : dark, 0.08f); k.Turn(16, 0.024f, i * 0.0115f - 0.001f, 0.0272f + 0.001f * (i % 2), i * 0.0115f, 0.0280f + 0.001f * (i % 2), i * 0.0115f + 0.006f, 0.0272f, i * 0.0115f + 0.013f, 0.024f, i * 0.0115f + 0.0135f); if (i == 3) Closed(k, 0.0262f, 0.044f, P.Mul(dark, 0.75f)); }
             k.Use(red); k.Sheet(3, 8, (u, v) => V(0.030f + 0.012f * v + 0.003f * Mathf.Sin(v * 7), 0.004f - 0.030f * v * v + (u - 0.5f) * 0.004f, -0.008f + (u - 0.5f) * 0.013f - 0.014f * v));
             // Twelve marks of gold thread: eight swords, four bows.
             for (int i = 0; i < 12; i++)
@@ -406,7 +458,7 @@ namespace CM.Art
                 k.Use(Cut(), 0.1f); using (k.At(Vector3.Lerp(a, b, 0.62f), Quaternion.LookRotation(-(j[First(0)].rotation * Vector3.up), way))) k.Box(default, V(0.030f, 0.032f, 0.028f), 0.004f, 0.92f, 0.95f);
             }
             k.Bone = Weights;
-            using (k.At(V(0, 0, 0.008f), Quaternion.Euler(-90, 0, 0), V(1.18f, 1, 0.92f))) { for (int i = 0; i < 8; i++) { k.Use(Cut(), 0.1f); k.Sector(0.018f, 0.0325f, i * 45 + 1.5f, i * 45 + 43.5f, -0.0235f + 0.024f, 0.0215f, 2, 0.002f); } k.Use(P.Mul(stone, 0.7f)); k.Turn(12, 0, 0.0015f, 0.030f, 0.0015f, 0.030f, 0.001f); k.Use(P.Hex(0x3A3844)); k.Turn(12, 0.027f, 0.0215f, 0.0285f, 0.046f, 0, 0.047f); }
+            using (k.At(V(0, 0, 0.008f), Quaternion.Euler(-90, 0, 0), V(1.18f, 1, 0.92f))) { for (int i = 0; i < 8; i++) { k.Use(Cut(), 0.1f); k.Sector(0.018f, 0.0325f, i * 45 + 1.5f, i * 45 + 43.5f, -0.0235f + 0.024f, 0.0215f, 2, 0.002f); } k.Use(P.Mul(stone, 0.7f)); k.Turn(12, 0, 0.0015f, 0.030f, 0.0015f, 0.030f, 0.001f); k.Use(P.Hex(0x3A3844)); Closed(k, 0.0280f, 0.0205f, P.Hex(0x3A3844), 0.070f); }
         }
 
         // ---- 5 Avatar of War: plate metal ----
@@ -442,7 +494,7 @@ namespace CM.Art
             using (k.At(V(0, 0, 0.012f), Quaternion.Euler(-90, 0, 0), V(1.16f, 1, 0.94f)))
             {
                 k.Use(gold, 0.95f); k.Turn(18, 0.026f, 0, 0.0305f, 0, 0.0315f, 0.003f, 0.0305f, 0.006f); k.Use(steel, 0.95f); k.Turn(18, 0.0300f, 0.005f, 0.0315f, 0.020f, 0.0375f, 0.045f, 0.0440f, 0.066f);
-                k.Use(gold, 0.95f); k.Turn(18, 0.0435f, 0.064f, 0.0462f, 0.065f, 0.0462f, 0.069f, 0.0420f, 0.071f); k.Use(P.Hex(0x3A2A28)); k.Turn(18, 0.0425f, 0.0705f, 0.034f, 0.058f, 0, 0.056f); k.Use(P.Mul(steel, 0.7f), 0.9f); for (int i = 0; i < 6; i++) k.Ball(Polar(i * 60 + 30, 0.0365f, 0.040f), 0.0024f, 6, 4);
+                k.Use(gold, 0.95f); k.Turn(18, 0.0435f, 0.064f, 0.0462f, 0.065f, 0.0462f, 0.069f, 0.0420f, 0.071f); k.Use(P.Hex(0x3A2A28)); k.Turn(18, 0.0425f, 0.0705f, 0.034f, 0.062f); Closed(k, 0.0345f, 0.060f, P.Hex(0x4E3834), 0.055f); k.Use(P.Mul(steel, 0.7f), 0.9f); for (int i = 0; i < 6; i++) k.Ball(Polar(i * 60 + 30, 0.0365f, 0.040f), 0.0024f, 6, 4);
             }
         }
 
@@ -466,7 +518,7 @@ namespace CM.Art
                 if (i % 2 == 0) { k.Layer = 4; k.Use(gold, 0, 0.55f); k.Ball(at + o, size * 4, 6, 4); }
             }
             k.Layer = 0;
-            using (k.At(V(0, 0, 0.004f), Quaternion.Euler(-90, 0, 0), V(1.18f, 1, 0.92f))) { k.Use(gold, 0.9f); k.Turn(18, 0.0255f, 0, 0.0285f, 0.0005f, 0.0290f, 0.004f, 0.0285f, 0.0075f, 0.0255f, 0.008f); k.Turn(18, 0.0255f, 0.016f, 0.0290f, 0.0165f, 0.0295f, 0.020f, 0.0290f, 0.0235f, 0.0255f, 0.024f); k.Use(P.Hex(0x3E3A5E)); k.Turn(18, 0.0268f, 0.006f, 0.0272f, 0.018f, 0.0290f, 0.041f, 0, 0.042f); k.Use(P.Hex(0xFFF3C8), 0, 0.8f); for (int i = 0; i < 12; i++) k.Ball(Polar(i * 30, 0.0276f, 0.012f), 0.0013f, 5, 3); }
+            using (k.At(V(0, 0, 0.004f), Quaternion.Euler(-90, 0, 0), V(1.18f, 1, 0.92f))) { k.Use(gold, 0.9f); k.Turn(18, 0.0255f, 0, 0.0285f, 0.0005f, 0.0290f, 0.004f, 0.0285f, 0.0075f, 0.0255f, 0.008f); k.Turn(18, 0.0255f, 0.016f, 0.0290f, 0.0165f, 0.0295f, 0.020f, 0.0290f, 0.0235f, 0.0255f, 0.024f); k.Use(P.Hex(0x3E3A5E)); k.Turn(18, 0.0268f, 0.006f, 0.0272f, 0.018f, 0.0290f, 0.041f); Closed(k, 0.0288f, 0.0405f, P.Hex(0x3E3A5E)); k.Use(P.Hex(0xFFF3C8), 0, 0.8f); for (int i = 0; i < 12; i++) k.Ball(Polar(i * 30, 0.0276f, 0.012f), 0.0013f, 5, 3); }
             m.After = go => DustTrail(go);
         }
 
@@ -508,7 +560,7 @@ namespace CM.Art
             });
             Nails(k, P.Hex(0x3A2C2C));
             using (k.At(V(0, 0, 0.002f), Quaternion.Euler(-90, 0, 0), V(1.18f, 1, 0.92f)))
-            { k.Use(P.Hex(0xE8DEC8)); for (int i = 0; i < 3; i++) k.Turn(16, 0.024f, i * 0.0125f - 0.001f, 0.0280f - 0.0006f * (i % 2), i * 0.0125f, 0.0288f, i * 0.0125f + 0.007f, 0.0275f, i * 0.0125f + 0.014f, i == 2 ? 0 : 0.024f, i * 0.0125f + 0.0152f); k.Use(P.Red); k.Turn(16, 0.0289f, 0.0085f, 0.0297f, 0.0105f, 0.0297f, 0.0140f, 0.0289f, 0.016f); }
+            { k.Use(P.Hex(0xE8DEC8)); for (int i = 0; i < 3; i++) k.Turn(16, 0.024f, i * 0.0125f - 0.001f, 0.0280f - 0.0006f * (i % 2), i * 0.0125f, 0.0288f, i * 0.0125f + 0.007f, 0.0275f, i * 0.0125f + 0.014f, 0.024f, i * 0.0125f + 0.0152f); Closed(k, 0.0268f, 0.036f, P.Hex(0xC9BCA4), 0.050f); k.Use(P.Red); k.Turn(16, 0.0289f, 0.0085f, 0.0297f, 0.0105f, 0.0297f, 0.0140f, 0.0289f, 0.016f); }
             m.Add(new Model("flame", Fire.Flame(0.030f, 0.0075f)) { Under = HandJoint.IndexTip.ToString(), After = go => Fire.Burn(go, 1, false) }, V(0, 0, -0.004f));
         }
     }

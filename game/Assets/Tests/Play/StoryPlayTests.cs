@@ -93,10 +93,14 @@ namespace CM.Tests.PlayTests
             Assert.IsNotNull(CM.Story.StoryStages.Result);
             yield return Wait(26);
             yield return Do(Bot.Play(StageIds.End));
+            Assert.AreEqual(StageIds.Between, App.StageId);
+            Assert.IsTrue(App.Flow.Progress.HasWon("hearth.1"));
+            yield return Wait(6);
+            yield return Do(Bot.Play(StageIds.Between, 1, "rest"));
             Assert.IsTrue(App.Ended);
             Debug.Log($"CM TIME all {Time.time - begun:0} s");
 
-            var expected = StageIds.Story.Take(StageIds.Story.Count - 1).Append(StageIds.Battle).Append(StageIds.End);
+            var expected = StageIds.Story.Take(StageIds.Story.Count - 1).Append(StageIds.Battle).Append(StageIds.End).Append(StageIds.Between);
             CollectionAssert.AreEqual(expected, App.Visited);
             Assert.IsEmpty(moved, "the camera moved without a blink:\n" + string.Join("\n", moved.Take(10)));
             Assert.IsEmpty(Bad, string.Join("\n", Bad));

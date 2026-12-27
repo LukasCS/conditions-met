@@ -3,6 +3,7 @@
     "rootNamespace": "",
     "references": [
         "CM.Core",
+        "CM.Missions",
         "CM.Contracts",
         "CM.Player",
         "CM.World",
@@ -10,6 +11,7 @@
         "CM.Battle",
         "CM.Art",
         "CM.Audio",
+        "CM.Save",
         "CM.App",
         "CM.Tests.Shared",
         "UnityEngine.UI",

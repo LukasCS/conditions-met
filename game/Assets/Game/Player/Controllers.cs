@@ -78,7 +78,7 @@ namespace CM.Player
             f.Secondary = d.Secondary != null && d.Secondary.isPressed;
             f.Menu = d.Menu != null && d.Menu.isPressed;
             f.Stick = d.Pad == null ? default : d.Pad.ReadValue();
-            f.Fist = f.Flat = false;
+            f.Fist = f.Flat = f.Finger = false;
 
             // The shown hand: open for wind and the building palm, flat for the sweep, fist for the land, pinch with the trigger.
             HandShape wanted;

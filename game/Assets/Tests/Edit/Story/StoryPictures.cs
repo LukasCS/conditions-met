@@ -316,6 +316,58 @@ namespace CM.Tests.StoryTests
             Shot("S13-numbers", Target("end.rest") + Vector3.up * 11);
         }
 
+        /// The scenes between the missions.
+        [Test]
+        public void Between()
+        {
+            var later = StoryStages.CreateLater();
+            IStage Later(string id) => later.First(x => x.Id == id);
+            Vector3 Front(float up) => bot.Rig.Head.position + Look2(121) * 2 + Vector3.up * up;
+            CampaignProgress p = bot.S.Flow.Progress;
+            bot.S.Run.Gift = GiftKind.StormSovereign;
+
+            StoryStages.Title = new TitleInfo { CanContinue = true };
+            var stage = Later(StageIds.Title);
+            bot.Enter(stage); bot.Run(2);
+            Shot("T-title-dark", bot.Rig.Head.position + new Vector3(0, -0.15f, 1.5f));
+            stage.Exit();
+            StoryStages.Title = new TitleInfo { StoryDone = true, CanContinue = true, Where = "The Walking Wood, 12:31, life 2", Note = GameText.Get("t.older") };
+            bot.Enter(stage); bot.Run(2);
+            Shot("T-title", Front(-0.1f));
+            stage.Exit();
+
+            p.AddWin("hearth.1", 2, 900); p.AddWin("liraen.1", 1, 900);
+            stage = Later(StageIds.Missions);
+            bot.Enter(stage); bot.Run(3);
+            Shot("T-campaigns", bot.Rig.Head.position + Look2(118) * 2 + Vector3.down * 0.15f, 80);
+            bot.Take("campaign.hearth", 0.9f); bot.Run(2.5f);
+            bot.HandTo(Target("mission.hearth.2")); bot.Run(0.6f);
+            Shot("T-missions", bot.Rig.Head.position + Look2(118) * 2 + Vector3.down * 0.5f, 90);
+            Shot("T-mission-near", Target("mission.hearth.2"), 45);
+            bot.Rest(); stage.Exit();
+
+            stage = Later(StageIds.Between);
+            bot.S.Run.MissionId = "hearth.1";
+            bot.Enter(stage); bot.Run(3);
+            Shot("T-between", Front(-0.1f));
+            stage.Exit();
+
+            stage = Later(StoryStages.Arrive);
+            foreach (MissionData m in MissionBook.All)
+            {
+                bot.S.Run.MissionId = m.Id;
+                bot.Enter(stage); bot.Run(2.5f);
+                Shot("T-arrive-" + m.Id, bot.Rig.Head.position + bot.Rig.Root.forward * 30 + Vector3.down * 15);
+                stage.Exit();
+            }
+            stage = Later(StoryStages.Won);
+            bot.S.Run.MissionId = "gorrak.1"; bot.S.Run.Life = 2;
+            StoryStages.Result = null;
+            bot.Enter(stage); bot.Until(() => StoryStages.TryGetTarget("won.on", out _), 40); bot.Run(1);
+            Shot("T-won", bot.Rig.Head.position + bot.Rig.Root.forward * 30 + Vector3.down * 5);
+            stage.Exit();
+        }
+
         [Test]
         public void ReturnByDeath()
         {

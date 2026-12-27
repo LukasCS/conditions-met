@@ -27,7 +27,18 @@ namespace CM.Tests.AudioTests
             { "work.wood", 0.3f }, { "work.gold", 0.55f }, { "work.food", 0.45f }, { "work.build", 0.55f },
             { "building.done", 1.8f }, { "building.fall", 2.6f }, { "horn.enemy", 3.1f }, { "horn.age", 2.8f },
             { "power.wind", 1.3f }, { "power.heal", 2.6f }, { "power.meteor", 3.3f },
-            { "level.up", 4.5f }, { "win", 4.2f }, { "lose", 3.6f }, { "amb.valley", 16 }, { "amb.river", 8 }
+            { "level.up", 4.5f }, { "win", 4.2f }, { "lose", 3.6f }, { "amb.valley", 16 }, { "amb.river", 8 },
+            // second build
+            { "unit.hello.liraen", 1 }, { "unit.hello.dorrim", 0.6f }, { "unit.hello.gorrak", 0.6f }, { "unit.step.big", 0.6f },
+            { "unit.thrown", 1.2f }, { "unit.land", 0.8f }, { "hit.siege", 1.6f }, { "hit.bolt", 0.5f }, { "hit.thorn", 0.35f },
+            { "work.stone", 0.45f }, { "work.grow", 1 }, { "work.herd", 1.1f },
+            { "building.rise", 2.4f }, { "building.walk", 1.2f }, { "building.settle", 2.2f }, { "building.stamp", 2.6f }, { "wall.build", 0.8f }, { "gate.move", 1.9f },
+            { "tree.plant", 1 }, { "tree.wake", 2.5f }, { "tunnel.dig", 0.85f }, { "tunnel.open", 2.5f }, { "tunnel.walk", 1.3f }, { "banner.raise", 1.6f }, { "drum.war", 2.2f },
+            { "goal.done", 2.4f }, { "goal.failed", 1.9f }, { "goal.hint", 0.7f }, { "menu.open", 0.45f }, { "menu.save", 1.1f },
+            { "weather.rain", 16 }, { "weather.snow", 16 }, { "weather.storm", 16 }, { "weather.thunder", 5.2f },
+            { "amb.night", 16 }, { "amb.snow", 16 }, { "amb.forest", 16 }, { "amb.cave", 16 }, { "amb.steppe", 16 }, { "amb.glass", 16 },
+            { "music.title", 65 }, { "music.dark", 61 }, { "music.goddess", 69 }, { "music.hearth.peace", 88 }, { "music.hearth.war", 88 },
+            { "music.liraen.peace", 93 }, { "music.liraen.war", 93 }, { "music.dorrim.peace", 84 }, { "music.dorrim.war", 84 }, { "music.gorrak.peace", 97 }, { "music.gorrak.war", 97 }
         };
 
         static IEnumerable<string> AllIds()
@@ -41,7 +52,7 @@ namespace CM.Tests.AudioTests
         {
             foreach (string id in AllIds())
             {
-                Pcm p = Synth.Make(id);
+                Pcm p = Made.Of(id);
                 Assert.IsNotNull(p, id);
                 float peak = 0;
                 double sum = 0;
@@ -62,7 +73,7 @@ namespace CM.Tests.AudioTests
         {
             foreach (string id in SoundIds.All)
             {
-                Pcm p = Synth.Make(id);
+                Pcm p = Made.Of(id);
                 Assert.IsTrue(Longest.ContainsKey(id), id + " has no length limit in this test");
                 Assert.LessOrEqual(p.Seconds, Longest[id] + 0.001f, id);
                 if (Synth.IsAmbient(id)) continue;
@@ -82,7 +93,7 @@ namespace CM.Tests.AudioTests
             foreach (string id in AllIds())
             {
                 if (!Synth.IsAmbient(id)) continue;
-                Pcm p = Synth.MakeLoop(id);
+                Pcm p = Made.Of(id);                                                 // for these ids MakeLoop gives the same
                 int c = p.Channels;
                 for (int ch = 0; ch < c; ch++)
                 {
@@ -160,6 +171,7 @@ namespace CM.Tests.AudioTests
         {
             foreach (string id in SoundIds.All)
             {
+                if (Themes.Is(id)) continue;                                         // music: GameMusicTests
                 Audio.Play(id, Vector3.zero);
                 Assert.IsNotNull(Audio.SourceOf(id), id);
                 Assert.IsNotNull(Audio.SourceOf(id).clip, id);
@@ -301,7 +313,7 @@ namespace CM.Tests.AudioTests
             if (clips.Length == 0) Assert.Ignore("no voice files: run pwsh tools/voices.ps1");
             foreach (AudioClip clip in clips)
             {
-                CollectionAssert.Contains(StoryText.AllIds, clip.name);
+                Assert.IsTrue(GameText.Has(clip.name), clip.name + " is a voice without a line");
                 var data = new float[clip.samples * clip.channels];
                 Assert.IsTrue(clip.GetData(data, 0), clip.name);
                 float peak = 0;
@@ -383,6 +395,15 @@ namespace CM.Tests.AudioTests
             foreach (string id in StoryText.AllIds)
                 foreach (char c in StoryText.Get(id))
                     Assert.IsTrue(View.Label.font.HasCharacter(c), id + " needs " + c);
+        }
+
+        [Test]
+        public void YsmereHasHerColourAlsoBetweenTheMissions()
+        {
+            Assert.AreEqual(CaptionStyle.Goddess, CaptionView.StyleOf("g.wake"));
+            Assert.AreEqual(CaptionStyle.Goddess, CaptionView.StyleOf("c.choose"));
+            Assert.AreEqual(CaptionStyle.Thought, CaptionView.StyleOf("thought.1"));
+            Assert.AreEqual(CaptionStyle.Plain, CaptionView.StyleOf("n.sit"));
         }
 
         [Test]

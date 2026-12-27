@@ -1,4 +1,6 @@
 // The grid of a match: which cells are closed, the buildings in them, and the flow fields for finding ways.
+// Three kinds of ways. Own: of the player. Raider: of the enemy, who may go through houses of the player at a price, because he can
+// break them. Breaking: of the player when there is no other way, through walls and houses of the enemy.
 using System;
 
 namespace CM.Core
@@ -8,16 +10,18 @@ namespace CM.Core
         public const int N = ValleyMap.Cells, Count = N * N;
         const int FieldMax = 32, FieldsPerStep = 2, HouseCost = 60;
         public const ushort Far = ushort.MaxValue;
+        public const byte Rock = 4, OwnGate = 5, EnemyGate = 6;
+        public const byte Own = 0, Raider = 1, Breaking = 2;
 
         public readonly ValleyMap Land;
         public readonly byte[] Building = new byte[Count];      // slot + 1 of the building in this cell
-        public readonly byte[] Shut = new byte[Count];          // 0 open, 1 water or edge, 2 own building, 3 enemy building
+        public readonly byte[] Shut = new byte[Count];          // 0 open, 1 water, 2 own building, 3 enemy building, 4 rock, 5 and 6 closed gates
         public int Version = 1;
 
         // Fields are a memory of finished work and part of the state, because only two are made in one step.
         readonly ushort[][] fields = new ushort[FieldMax][];
         readonly int[] goal = new int[FieldMax], made = new int[FieldMax], used = new int[FieldMax];
-        readonly bool[] raider = new bool[FieldMax];
+        readonly byte[] who = new byte[FieldMax];
         int budget;
 
         // working memory, empty between two calls
@@ -27,17 +31,18 @@ namespace CM.Core
         public Ground(ValleyMap land)
         {
             Land = land;
-            for (int i = 0; i < Count; i++) Shut[i] = (byte)(land.Dry[i] ? 0 : 1);
+            for (int i = 0; i < Count; i++) Shut[i] = (byte)(land.Dry[i] ? 0 : land.Rock[i] ? Rock : 1);
             for (int i = 0; i < FieldMax; i++) { fields[i] = new ushort[Count]; goal[i] = -1; }
         }
 
-        public void CopyFrom(Ground o)
+        /// Part of Sim.Sync. The fields belong to the state, but only the memory of finished work, so a hash leaves them out.
+        public void Sync(StateArchive a)
         {
-            Array.Copy(o.Building, Building, Count);
-            Array.Copy(o.Shut, Shut, Count);
-            Version = o.Version; budget = o.budget;
-            for (int i = 0; i < FieldMax; i++) if (o.goal[i] >= 0) Array.Copy(o.fields[i], fields[i], Count);
-            Array.Copy(o.goal, goal, FieldMax); Array.Copy(o.made, made, FieldMax); Array.Copy(o.used, used, FieldMax); Array.Copy(o.raider, raider, FieldMax);
+            a.I(ref Version);
+            if (a.Hashing) return;
+            a.A(Building); a.A(Shut); a.I(ref budget);
+            a.A(goal); a.A(made); a.A(used); a.A(who);
+            for (int i = 0; i < FieldMax; i++) if (goal[i] >= 0) a.A(fields[i]);
         }
 
         public static int CellOf(V2 p)
@@ -51,10 +56,10 @@ namespace CM.Core
 
         /// Marks or clears the cells whose middle lies in the building. A cell that is only touched stays open, so that there is always
         /// room at the wall, also at the totem and the huts, which do not lie on the grid. Farms are entered but people can walk on them.
-        public void Put(int slot, BuildingKind kind, Team team, V2 pos, bool there)
+        /// shut: what the cells become. quiet: a gate that opens and closes by itself changes no way, so no field has to be made again.
+        public void Put(int slot, BuildingKind kind, V2 pos, bool there, byte shut, bool quiet = false)
         {
             float half = Rules.Of(kind).Size / 2 - 0.01f;
-            byte shut = (byte)(!there || kind == BuildingKind.Farm ? 0 : team == Team.Enemy ? 3 : 2);
             for (int z = 0; z < N; z++)
             {
                 if (Math.Abs(z * 2 + 1 - pos.Z) > half) continue;
@@ -64,10 +69,10 @@ namespace CM.Core
                     int c = z * N + x;
                     if (!Land.Dry[c]) continue;
                     Building[c] = (byte)(there ? slot + 1 : 0);
-                    Shut[c] = shut;
+                    Shut[c] = there ? shut : (byte)0;
                 }
             }
-            Version++;
+            if (!quiet) Version++;
         }
 
         public int NearestOpen(int cell)
@@ -98,7 +103,7 @@ namespace CM.Core
             for (int i = 1; i <= n; i++)
             {
                 byte s = Shut[CellOf(new V2(a.X + dx * i, a.Z + dz * i))];
-                if (onlyWater ? s == 1 : s != 0) return false;
+                if (onlyWater ? s == 1 || s == Rock : s != 0) return false;
             }
             return true;
         }
@@ -106,12 +111,12 @@ namespace CM.Core
         public void NewStep() { budget = FieldsPerStep; }
 
         /// Number of the field to this cell, or -1 when it cannot be made in this step. An old field is used until its turn comes.
-        public int Field(int goalCell, bool forRaider, int tick)
+        public int Field(int goalCell, byte forWhom, int tick)
         {
             int found = -1, oldest = 0;
             for (int i = 0; i < FieldMax; i++)
             {
-                if (goal[i] == goalCell && raider[i] == forRaider) { found = i; break; }
+                if (goal[i] == goalCell && who[i] == forWhom) { found = i; break; }
                 if (goal[i] < 0 ? goal[oldest] >= 0 : goal[oldest] >= 0 && used[i] < used[oldest]) oldest = i;
             }
             if (found >= 0)
@@ -122,7 +127,7 @@ namespace CM.Core
             }
             if (budget <= 0) return -1;
             budget--;
-            goal[oldest] = goalCell; raider[oldest] = forRaider; used[oldest] = tick;
+            goal[oldest] = goalCell; who[oldest] = forWhom; used[oldest] = tick;
             Make(oldest);
             return oldest;
         }
@@ -150,7 +155,7 @@ namespace CM.Core
         void Make(int index)
         {
             var f = fields[index];
-            bool r = raider[index];
+            byte r = who[index];
             made[index] = Version;
             Array.Fill(f, Far);
             Array.Fill(bucket, -1);
@@ -194,11 +199,12 @@ namespace CM.Core
             }
         }
 
-        int Price(int cell, bool forRaider, byte home)
+        int Price(int cell, byte forWhom, byte home)
         {
             byte s = Shut[cell];
             if (s == 0 || home != 0 && Building[cell] == home) return 0;
-            return forRaider && s == 2 ? HouseCost : -1;
+            if (forWhom == Raider) return s == 2 || s == OwnGate ? HouseCost : s == EnemyGate ? 0 : -1;
+            return s == OwnGate ? 0 : forWhom == Breaking && (s == 3 || s == EnemyGate) ? HouseCost : -1;
         }
     }
 }

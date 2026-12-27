@@ -172,11 +172,11 @@ namespace CM.Art
             BoneWeight Below(Vector3 p) => Skirt(p - V(0, Rise(p.y - Rise(p.y)), 0));
 
             // Robe, with a hem of gold and stars that thin out upwards.
-            k.Bone = Skirt; k.Use(Ivory);
+            k.Bone = Skirt; k.Use(Ivory); k.As(Matter.Cloth);
             float Up(float v) => v < 0.5f ? Lerp(0.012f, 1.30f, Mathf.Pow(v / 0.5f, 0.95f)) : Lerp(1.30f, 2.160f, (v - 0.5f) / 0.5f);
             k.Sheet(66, 32, (u, v) => Robe(180 - u * 360, Up(v), 0), false, (u, v) => RobeColour(180 - u * 360, Up(v)));
             k.Sheet(30, 1, (u, v) => { Vector3 o = Robe(180 - u * 360, 2.160f, 0), c = V(0, 2.150f, -0.036f); return v < 0.5f ? o : c + (o - c) * 0.80f; }, false, (u, v) => P.Mul(Ivory, 0.75f));       // edge of the neck opening
-            k.Use(GoldTrim, 0.7f); k.Sheet(66, 1, (u, v) => Robe(180 - u * 360, Lerp(0.014f, 0.052f, v), 0.004f), false); k.Sheet(66, 1, (u, v) => Robe(180 - u * 360, Lerp(0.078f, 0.090f, v), 0.004f), false);
+            k.Use(GoldTrim, 0.7f); k.As(Matter.Cloth); k.Sheet(66, 1, (u, v) => Robe(180 - u * 360, Lerp(0.014f, 0.052f, v), 0.004f), false); k.Sheet(66, 1, (u, v) => Robe(180 - u * 360, Lerp(0.078f, 0.090f, v), 0.004f), false);
             for (int i = 0; i < 46; i++)
             {
                 float deg = Hash(i, 3) * 360, y = 0.13f + 0.72f * Mathf.Pow(Hash(i, 4), 1.7f), size = Lerp(0.017f, 0.007f, (y - 0.13f) / 0.72f) * (0.7f + 0.6f * Hash(i, 5));
@@ -190,8 +190,8 @@ namespace CM.Art
                 float Mid(float y) => s * Lerp(12.5f, 25f, Ease((y - 1.35f) / 0.70f)) * (y < 0.9f ? Lerp(0.82f, 1, y / 0.9f) : 1);
                 float Half(float y) => 0.034f / Mathf.Max(0.05f, At(y, 1)) * Mathf.Rad2Deg * (y < 1.2f ? Lerp(1.35f, 1, y / 1.2f) : 1);
                 float H(float v) => Lerp(0.30f, 2.055f, v);
-                k.Bone = Below; k.Use(Dusk, 0.1f); k.Sheet(4, 34, (u, v) => Sewn(Mid(H(v)) - (u - 0.5f) * 2 * Half(H(v)), H(v), 0.0075f), false, (u, v) => P.Mix(P.Hex(0x2C3568), P.Hex(0x4B5CA8), v));
-                k.Use(GoldTrim, 0.75f); for (int e = -1; e <= 1; e += 2) k.Sheet(1, 34, (u, v) => Sewn(Mid(H(v)) + e * Half(H(v)) - (u - 0.5f) * 0.20f * Half(H(v)), H(v), 0.0100f), false);
+                k.Bone = Below; k.Use(Dusk, 0.1f); k.As(Matter.Cloth); k.Sheet(4, 34, (u, v) => Sewn(Mid(H(v)) - (u - 0.5f) * 2 * Half(H(v)), H(v), 0.0075f), false, (u, v) => P.Mix(P.Hex(0x2C3568), P.Hex(0x4B5CA8), v));
+                k.Use(GoldTrim, 0.75f); k.As(Matter.Cloth); for (int e = -1; e <= 1; e += 2) k.Sheet(1, 34, (u, v) => Sewn(Mid(H(v)) + e * Half(H(v)) - (u - 0.5f) * 0.20f * Half(H(v)), H(v), 0.0100f), false);
                 for (int i = 0; i < 9; i++)
                 {
                     float y = 0.42f + i * 0.115f; Vector3 p = Sewn(Mid(y), y, 0.011f); var w = Below(p); k.Bone = q => w;
@@ -279,10 +279,10 @@ namespace CM.Art
             }
             bool flip = Vector3.Dot(Vector3.Cross(SleeveAt(0, 0.6f, 0) - SleeveAt(0, 0.5f, 0), SleeveAt(0.05f, 0.6f, 0) - SleeveAt(0, 0.5f, 0)), SleeveAt(0, 0.5f, 0) - (sh + el) * 0.5f) < 0;
             float U(float u) => flip ? 1 - u : u;
-            k.Use(Ivory); k.Sheet(26, 12, (u, v) => SleeveAt(U(u), v, 0), true, (u, v) => P.Mix(P.Mul(P.Mix(Ivory, Dusk, 0.55f * Ease((v - 0.55f) / 0.45f)), 0.9f + 0.12f * Mathf.Sin(U(u) * Mathf.PI * 12 + v * 3)), Ivory, 0.15f));
-            k.Use(GoldTrim, 0.7f); k.Sheet(26, 1, (u, v) => SleeveAt(U(u), Lerp(0.945f, 0.995f, v), 0.004f), false);
+            k.Use(Ivory); k.As(Matter.Cloth); k.Sheet(26, 12, (u, v) => SleeveAt(U(u), v, 0), true, (u, v) => P.Mix(P.Mul(P.Mix(Ivory, Dusk, 0.55f * Ease((v - 0.55f) / 0.45f)), 0.9f + 0.12f * Mathf.Sin(U(u) * Mathf.PI * 12 + v * 3)), Ivory, 0.15f));
+            k.Use(GoldTrim, 0.7f); k.As(Matter.Cloth); k.Sheet(26, 1, (u, v) => SleeveAt(U(u), Lerp(0.945f, 0.995f, v), 0.004f), false);
             // Forearm.
-            k.Bone = p => Two(upper, fore, Ease(Vector3.Dot(p - el, (wr - el).normalized) / 0.05f + 0.5f)); k.Use(SkinC, 0.15f);
+            k.Bone = p => Two(upper, fore, Ease(Vector3.Dot(p - el, (wr - el).normalized) / 0.05f + 0.5f)); k.Use(SkinC, 0.15f); k.As(Matter.Skin);
             var path = new Vector3[11]; for (int i = 0; i < 11; i++) path[i] = Vector3.LerpUnclamped(el, wr, Lerp(-0.22f, 1.03f, i / 10f));
             k.Tube(path, t => { float q = Mathf.Clamp01(Lerp(-0.22f, 1.03f, t)); return Lerp(0.0505f, 0.0350f, Mathf.Pow(q, 0.8f)) + 0.004f * Mathf.Sin(q * 3.1f); }, 14, t => P.Mix(SkinC, P.Fading, 0.55f * Ease((t - 0.45f) / 0.5f)));
             // Hand: the same clay as the hands of the hero, longer and finer.
@@ -321,7 +321,7 @@ namespace CM.Art
             {
                 int s = i * 2 - 1; Vector3 at = V(s * Eye.x, Eye.y, Eye.z); int e = eye[i], l = lid[i];
                 k.Bone = p => One(e); k.Keep = 100;
-                float[] ring = { 0, 11, 11.01f, 19, 27, 27.01f, 31, 31.01f, 48, 80 }; uint[] ink = { 0x15132A, 0x15132A, 0xFFE08A, 0xE7A93E, 0x9A6A2A, 0x3A2A34, 0x3A2A34, 0xFBF6EE, 0xF3ECE8, 0xD8C8C8 };
+                float[] ring = { 0, 11.5f, 11.51f, 20, 29.5f, 29.51f, 33, 33.01f, 50, 80 }; uint[] ink = { 0x15132A, 0x15132A, 0xFFE08A, 0xE7A93E, 0x9A6A2A, 0x3A2A34, 0x3A2A34, 0xFBF6EE, 0xF3ECE8, 0xD8C8C8 };
                 k.Use(Color.white, 0.8f, 0.10f); k.Sheet(20, ring.Length - 1, (u, v) => { float r = ring[Mathf.RoundToInt(v * (ring.Length - 1))] * Mathf.Deg2Rad, a = -u * Mathf.PI * 2; return at + V(Mathf.Sin(r) * Mathf.Sin(a) * EyeR, Mathf.Sin(r) * Mathf.Cos(a) * EyeR, Mathf.Cos(r) * EyeR); }, false, (u, v) => { int q = Mathf.RoundToInt(v * (ring.Length - 1)); Color c = P.Hex(ink[q]); return q > 1 && q < 5 ? P.Mul(c, 0.82f + 0.42f * Mathf.Clamp01(-Mathf.Cos(u * Mathf.PI * 2)) + 0.10f * Mathf.Sin(u * 60)) : c; });
                 k.Bone = p => One(head); k.Use(Color.white, 0, 1); k.Ball(at + V(-0.0075f, 0.0088f, EyeR * 0.965f), V(0.0036f, 0.0040f, 0.0020f), 8, 5); k.Ball(at + V(0.0070f, -0.0070f, EyeR * 0.955f), V(0.0018f, 0.0018f, 0.0012f), 6, 4);
                 void Lid(float edge, float far, float more, Color c, int bone)
@@ -334,19 +334,19 @@ namespace CM.Art
                     k.Use(P.Hex(0x2A2238), 0.2f); var lash = new Vector3[15]; for (int q = 0; q < 15; q++) { float u = Lerp(0.04f, 0.96f, q / 14f); lash[q] = On(u, Edge(u), r + 0.0016f); }
                     lash[s > 0 ? 14 : 0] += V(s * 0.005f, 0.0045f, -0.001f); k.Tube(lash, t => { float w = s > 0 ? t : 1 - t; return Lerp(0.0010f, 0.0029f, Mathf.Sin(Mathf.Clamp01(w * 0.9f + 0.05f) * Mathf.PI * 0.75f)); }, 5, null, 0.7f);
                 }
-                Lid(19, 112, 0.0026f, P.Mix(SkinC, P.Hex(0xB07C94), 0.42f), l); Lid(-21, -105, 0.0020f, SkinC, head);
+                Lid(23, 112, 0.0026f, P.Mix(SkinC, P.Hex(0xB07C94), 0.42f), l); Lid(-21, -105, 0.0020f, SkinC, head);
                 k.Keep = 1;
                 // Eyebrow.
-                k.Bone = p => One(head); k.Use(P.Hex(0x4A4C80)); var brow = new Vector3[8]; for (int q = 0; q < 8; q++) { float t = q / 7f; brow[q] = OnFace(s * Lerp(0.016f, 0.076f, t), Y0 + 0.0375f + 0.0105f * Mathf.Sin(t * 2.5f) - 0.006f * t * t, 0.0004f); }
-                k.Tube(brow, t => Lerp(0.0036f, 0.0010f, t) , 5, null, 0.6f);
+                k.Bone = p => One(head); k.Use(P.Hex(0x565A92)); var brow = new Vector3[8]; for (int q = 0; q < 8; q++) { float t = q / 7f; brow[q] = OnFace(s * Lerp(0.016f, 0.076f, t), Y0 + 0.0425f + 0.0100f * Mathf.Sin(t * 2.7f) + 0.0032f * (1 - t) * (1 - t) - 0.007f * t * t, 0.0004f); }
+                k.Tube(brow, t => 0.0010f + 0.0030f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(0.22f + 0.78f * t)) , 5, null, 0.6f);
             }
             // Lips: painted pieces on the clay. Between them the dark of the mouth, closed to a thin line.
-            Color rose = P.Hex(0xC9706C); float my = 2.3325f;
-            float Line(float x) => my + 0.0016f * Mathf.Cos(x / 0.026f * Mathf.PI) * (1 - Mathf.Abs(x) / 0.030f) + 0.0022f * Mathf.Pow(Mathf.Abs(x) / 0.026f, 2);            // the corners go up a little: calm, almost a smile
+            Color rose = P.Hex(0xD2787A); float my = 2.3325f;
+            float Line(float x) => my + 0.0016f * Mathf.Cos(x / 0.026f * Mathf.PI) * (1 - Mathf.Abs(x) / 0.030f) + 0.0036f * Mathf.Pow(Mathf.Abs(x) / 0.026f, 2);            // the corners go up a little: calm, almost a smile
             k.Bone = p => One(head); k.Use(rose, 0.3f);
-            k.Sheet(12, 3, (u, v) => { float x = Lerp(0.0262f, -0.0262f, u), w = 1 - Mathf.Pow(Mathf.Abs(x) / 0.0262f, 2.2f), up = 0.0088f * w - 0.0020f * Mathf.Exp(-x * x / 0.00002f); return OnFace(x, Line(x) + up * v, 0.0006f + 0.0016f * Mathf.Sin(v * 2.2f) * w); }, false, (u, v) => P.Mix(P.Mul(rose, 0.72f), rose, v));
+            k.Sheet(12, 3, (u, v) => { float x = Lerp(0.0262f, -0.0262f, u), w = 1 - Mathf.Pow(Mathf.Abs(x) / 0.0262f, 2.2f), up = 0.0104f * w - 0.0024f * Mathf.Exp(-x * x / 0.00002f); return OnFace(x, Line(x) + up * v, 0.0006f + 0.0016f * Mathf.Sin(v * 2.2f) * w); }, false, (u, v) => P.Mix(P.Mul(rose, 0.72f), rose, v));
             k.Bone = p => One(jaw);
-            k.Sheet(12, 3, (u, v) => { float x = Lerp(0.0245f, -0.0245f, u), w = 1 - Mathf.Pow(Mathf.Abs(x) / 0.0245f, 2.4f); return OnFace(x, Line(x) - 0.0105f * w * (1 - v), 0.0006f + 0.0022f * Mathf.Sin((1 - v) * 2.6f) * w); }, false, (u, v) => P.Mix(P.Mul(rose, 1.08f), P.Mul(rose, 0.80f), v));
+            k.Sheet(12, 3, (u, v) => { float x = Lerp(0.0245f, -0.0245f, u), w = 1 - Mathf.Pow(Mathf.Abs(x) / 0.0245f, 2.4f); return OnFace(x, Line(x) - 0.0128f * w * (1 - v), 0.0006f + 0.0022f * Mathf.Sin((1 - v) * 2.6f) * w); }, false, (u, v) => P.Mix(P.Mul(rose, 1.08f), P.Mul(rose, 0.80f), v));
             k.Bone = p => One(mouth); k.Use(P.Hex(0x4A1F2C)); k.Sheet(12, 2, (u, v) => { float x = Lerp(0.0225f, -0.0225f, u), w = 1 - x * x / (0.0225f * 0.0225f); Vector3 p = OnFace(x, Line(x), 0.0022f); p.y += (v - 0.5f) * 0.0075f * w; return p; }, false);
             // Thin band of gold over the forehead with one stone.
             k.Bone = p => One(head); k.Use(GoldTrim, 0.85f); var band = new Vector3[25]; for (int q = 0; q < 25; q++) { float a = (q * 15 - 180) * Mathf.Deg2Rad; band[q] = V(Mathf.Sin(a) * 0.1245f, Y0 + 0.088f - 0.016f * Mathf.Cos(a) * (Mathf.Cos(a) > 0 ? 1 : 0), Mathf.Cos(a) * 0.137f - 0.016f); if (Mathf.Abs(q * 15 - 180) < 70) { Vector3 f = OnFace(band[q].x, band[q].y, 0.0025f); if ((f - band[q]).magnitude < 0.03f) band[q] = f; } }
@@ -360,7 +360,7 @@ namespace CM.Art
             float g = k.Grain; k.Grain = 14;
             Color Tone(float t, float vary) => P.Mul(t < 0.45f ? P.Mix(HairRoot, HairMid, Ease(t / 0.45f)) : P.Mix(HairMid, HairTip, Ease((t - 0.45f) / 0.55f)), 0.90f + 0.2f * vary);
             // Cap: a shell over the skull, parted in the middle, open at the face.
-            k.Bone = p => One(head); k.Use(HairRoot, 0.35f);
+            k.Bone = p => One(head); k.Use(HairRoot, 0.35f); k.As(Matter.Straw);
             Vector3 c = V(0, EyeStand + 0.050f, -0.020f), r = V(0.137f, 0.157f, 0.153f);
             k.Sheet(44, 14, (u, v) =>
             {
@@ -369,6 +369,15 @@ namespace CM.Art
                 float locks = 1 + 0.022f * Mathf.Sin(a * 13) * Mathf.Sin(phi) - 0.045f * Mathf.Exp(-Mathf.Pow(Mathf.Sin(phi) * Mathf.Sin(a) / 0.10f, 2)) * (front > -0.2f ? 1 : 0.3f);
                 return c + Vector3.Scale(r, V(Mathf.Sin(phi) * Mathf.Sin(a), Mathf.Cos(phi), Mathf.Sin(phi) * Mathf.Cos(a))) * (locks * edge);
             }, false, (u, v) => P.Mul(P.Mix(HairRoot, HairMid, 0.35f * (1 - v)), 0.88f + 0.22f * Mathf.Sin((180 - u * 360) * Mathf.Deg2Rad * 13)));
+
+            // Locks from the parting over the forehead to the temples: they cover the edge of the cap and frame the face.
+            Vector3 Shell(float deg, float phi, float more) { float a = deg * Mathf.Deg2Rad, b = phi * Mathf.Deg2Rad; return c + Vector3.Scale(r, V(Mathf.Sin(b) * Mathf.Sin(a), Mathf.Cos(b), Mathf.Sin(b) * Mathf.Cos(a))) * (1 + more); }
+            for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 5; i++)
+            {
+                float f = i / 4f, h = Hash(i, s + 3, 71); int seed = i;
+                var way = new[] { Shell(s * 6, 8 + 13 * f, 0.004f), Shell(s * (18 + 6 * f), 34 + 12 * f, 0.022f), Shell(s * (33 + 10 * f), 58 + 9 * f, 0.034f), Shell(s * (55 + 9 * f), 78 + 6 * f, 0.040f), Shell(s * (74 + 8 * f), 98 + 5 * f, 0.040f), Shell(s * (84 + 8 * f), 118 + 8 * h, 0.030f), Shell(s * (88 + 10 * f), 134 + 10 * h, 0.060f) };
+                k.Use(HairRoot, 0.35f); k.As(Matter.Straw); k.Tube(Kit.Smooth(way, 3), t => 0.0135f * Mathf.Pow(Mathf.Sin(Mathf.PI * (0.10f + 0.86f * t)), 0.55f) + 0.0010f, 6, t => Tone(0.05f + 0.35f * t, Hash(seed, 77)), 0.62f, Vector3.forward);
+            }
 
             void Strand(int c0, float mixTo, float offX, float offZ, float length, float thick, int seed, float from = 0)
             {
@@ -379,7 +388,7 @@ namespace CM.Art
                     float swing = Ease(t * 1.4f); p += over + V(offX * swing + 0.030f * swing * Mathf.Sin(t * 7 + seed), 0.012f * swing * Mathf.Sin(t * 9 + seed * 2), offZ + 0.028f * swing * Mathf.Cos(t * 6 + seed * 1.7f)); path[i] = p;
                 }
                 float vary = Hash(seed, 50); int first = k.Pos.Count; k.Bone = null; int w0 = k.Weights.Count;
-                k.Use(HairMid, 0.45f); k.Tube(path, t => thick * (t < 0.18f ? Mathf.Sqrt(Lerp(0.004f, 1, t / 0.18f)) : 1) * Mathf.Pow(Mathf.Clamp01(1.02f - t), 0.42f) * (1 + 0.16f * Mathf.Sin(t * 8 + seed)) + 0.0015f, 7, t => Tone(Lerp(from, length, t), vary), 0.55f, Vector3.forward);
+                k.Use(HairMid, 0.40f); k.As(Matter.Straw); k.Tube(path, t => thick * (t < 0.18f ? Mathf.Sqrt(Lerp(0.004f, 1, t / 0.18f)) : 1) * Mathf.Pow(Mathf.Clamp01(1.02f - t), 0.42f) * (1 + 0.16f * Mathf.Sin(t * 8 + seed)) + 0.0015f, 7, t => Tone(Lerp(from, length, t), vary), 0.55f, Vector3.forward);
                 for (int i = first; i < k.Pos.Count; i++) k.Weights.Add(weight(c0, c1, mix, Lerp(from, length, k.Uv[i].y)));
                 // Small lights that swim in the hair.
                 for (int q = 0; q < 3; q++)

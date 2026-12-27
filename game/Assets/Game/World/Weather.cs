@@ -1,5 +1,8 @@
-// Sun, sky, haze, clouds, smoke and wind.
+// The hour and the weather: sun and moon, sky, haze, what falls, how wet or white the ground is, the wind of the hero.
+// Hours as in ISim.Hour: 0 sunrise, 1 morning, 2 midday, 3 evening, 4 night. Between evening and night the sun goes down first,
+// then the moon comes up: shadows never sweep over the land.
 using CM.Contracts;
+using CM.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -7,94 +10,153 @@ namespace CM.World
 {
     internal sealed class Weather
     {
-        // ---------- one look for sunrise, one for the morning ----------
         struct Hour
         {
-            public Vector3 Sun; public float Strength; public Color Light, Disc, Top, Horizon, Haze, AmbientTop, AmbientSide, AmbientGround, Cloud;
-            public float HazeFrom, HazeTo;
+            public Vector3 Sun; public float Strength; public Color Light, Disc, Top, Middle, Horizon, Haze, AmbientTop, AmbientSide, AmbientGround, Cloud, CloudShade;
+            public float HazeFrom, HazeTo, Night, Mist, Glow;
         }
-        static Color Rgb(int hex) => new Color((hex >> 16 & 255) / 255f, (hex >> 8 & 255) / 255f, (hex & 255) / 255f);
+        static Color Rgb(int hex) => ClimateLook.Rgb(hex);
         static Vector3 Towards(float azimuth, float height) => Quaternion.Euler(-height, azimuth, 0) * Vector3.forward;
 
-        static readonly Hour Sunrise = new Hour
+        static readonly Hour[] Hours =
         {
-            Sun = Towards(112, 13), Strength = 1.25f, Light = Rgb(0xFFBE78), Disc = Rgb(0xFFE0A0), Top = Rgb(0x4C6DB4), Horizon = Rgb(0xFFCB96), Haze = Rgb(0xE9B79A),
-            AmbientTop = Rgb(0x8D9AD0), AmbientSide = Rgb(0xA9909C), AmbientGround = Rgb(0x5E5A50), Cloud = Rgb(0xFFE3CC), HazeFrom = 60, HazeTo = 4300
-        };
-        static readonly Hour Morning = new Hour
-        {
-            Sun = Towards(138, 40), Strength = 1.05f, Light = Rgb(0xFFF0D2), Disc = Rgb(0xFFF6DC), Top = Rgb(0x3D7CCB), Horizon = Rgb(0xCFE4F0), Haze = Rgb(0xB4CFE2),
-            AmbientTop = Rgb(0x9DBBE6), AmbientSide = Rgb(0x8FA0AE), AmbientGround = Rgb(0x6C7258), Cloud = Color.white, HazeFrom = 150, HazeTo = 5600
+            new Hour { Sun = Towards(112, 13), Strength = 1.3f, Light = Rgb(0xFFBE78), Disc = Rgb(0xFFE0A0), Top = Rgb(0x4766B4), Middle = Rgb(0xA9A6CC), Horizon = Rgb(0xFFCB96), Haze = Rgb(0xE3B59C),
+                AmbientTop = Rgb(0x8D9AD0), AmbientSide = Rgb(0xA9909C), AmbientGround = Rgb(0x5E5A50), Cloud = Rgb(0xFFDDBE), CloudShade = Rgb(0xA48FA8), HazeFrom = 40, HazeTo = 4300, Mist = 1.25f, Glow = 0.55f },
+            new Hour { Sun = Towards(138, 40), Strength = 1.2f, Light = Rgb(0xFFF0D2), Disc = Rgb(0xFFF6DC), Top = Rgb(0x2F70C6), Middle = Rgb(0x7FB4E2), Horizon = Rgb(0xCFE4F0), Haze = Rgb(0xAFCBE0),
+                AmbientTop = Rgb(0x94B4E4), AmbientSide = Rgb(0x8598AC), AmbientGround = Rgb(0x646A52), Cloud = Rgb(0xFFFDF6), CloudShade = Rgb(0x9FB2CC), HazeFrom = 120, HazeTo = 5400, Mist = 0.7f, Glow = 0.22f },
+            new Hour { Sun = Towards(168, 60), Strength = 1.3f, Light = Rgb(0xFFF8E8), Disc = Rgb(0xFFFBF0), Top = Rgb(0x2768C2), Middle = Rgb(0x6FAEE6), Horizon = Rgb(0xC2DEF2), Haze = Rgb(0xA9CAE4),
+                AmbientTop = Rgb(0x98B8E6), AmbientSide = Rgb(0x8A9EB2), AmbientGround = Rgb(0x6E7258), Cloud = Rgb(0xFFFFFF), CloudShade = Rgb(0xA6B8CE), HazeFrom = 160, HazeTo = 6000, Mist = 0.4f, Glow = 0.12f },
+            new Hour { Sun = Towards(256, 12), Strength = 1.3f, Light = Rgb(0xFFA662), Disc = Rgb(0xFFC27A), Top = Rgb(0x3E4E98), Middle = Rgb(0xA98BB4), Horizon = Rgb(0xFFB273), Haze = Rgb(0xD49A8A),
+                AmbientTop = Rgb(0x7C86C4), AmbientSide = Rgb(0xA0828E), AmbientGround = Rgb(0x5C5048), Cloud = Rgb(0xFFC39A), CloudShade = Rgb(0x8A7298), HazeFrom = 40, HazeTo = 4300, Mist = 0.8f, Glow = 0.65f },
+            new Hour { Sun = Towards(208, 42), Strength = 0.5f, Light = Rgb(0xA9C2F6), Disc = Color.black, Top = Rgb(0x0A1230), Middle = Rgb(0x16264E), Horizon = Rgb(0x34496F), Haze = Rgb(0x283A5C),
+                AmbientTop = Rgb(0x4A609C), AmbientSide = Rgb(0x3C4C74), AmbientGround = Rgb(0x28304A), Cloud = Rgb(0x6A7CA8), CloudShade = Rgb(0x27345A), HazeFrom = 60, HazeTo = 4200, Night = 1, Mist = 1f, Glow = 0.10f }
         };
 
-        readonly Store store; readonly LandShape land; readonly IArt art;
+        readonly Store store; readonly LandShape land;
         Transform mist;
         readonly Light sun;
         readonly Material sky;
-        float hour = 1, cover;
+        readonly Air air;
+        readonly Vector3 moonWay = Towards(208, 42);
+        float day = 1, cover;
+
+        // weather: what is wanted and what is there now
+        struct Sky { public float Cover, Rain, Snow, Ash, Storm, Fog, White, Wet, Lightning; }
+        Sky want, now; WeatherKind kind; float shownFor;
+        public WeatherKind Kind => kind;
+        public float Rain => now.Rain; public float Snow => now.Snow; public float Fog => now.Fog;
 
         // what was there before Show, and is put back by Hide
         bool saved;
         Material oldSky; bool oldFog; FogMode oldMode; Color oldFogColour; float oldStart, oldEnd; AmbientMode oldAmbient; SphericalHarmonicsL2 oldProbe; Color oldSkyColour, oldEquator, oldGround;
         Light oldSun; float oldIntensity;
 
-        public Weather(LandShape land, Store store, IArt art)
+        static readonly int CoverId = Shader.PropertyToID("_CMCover"), HazeId = Shader.PropertyToID("_CMHaze"), CloudLightId = Shader.PropertyToID("_CMCloudLight"), CloudShadeId = Shader.PropertyToID("_CMCloudShade");
+
+        public Weather(LandShape land, Store store)
         {
-            this.land = land; this.store = store; this.art = art;
+            this.land = land; this.store = store;
             var go = new GameObject("Sun");
             go.transform.SetParent(store.Root, false);
             sun = go.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.shadows = LightShadows.Soft; sun.shadowStrength = 0.86f; sun.shadowBias = 0.4f; sun.shadowNormalBias = 0.6f;
-            sky = store.Material(ShaderNames.Sky);
-            MakeClouds(); MakeSmoke(); MakeLeaves(); MakeMist();
+            sky = store.Material("CM/Heaven");
+            air = new Air(land, store);
+            MakeLeaves(); MakeMist();
         }
 
-        // ---------- hour ----------
+        public int CloudCount => air.CloudCount;
+        public Vector3 CloudAt(int i) => air.CloudAt(i);
+        public float CloudShown(int i) => air.CloudShown(i);
 
+        // ---------- what others ask for ----------
+
+        /// Way to the sun, at night to the moon.
         public Vector3 SunDirection { get; private set; }
-
-        public void SetHour(float hour01) { hour = Mathf.Clamp01(hour01); Apply(); }
+        public void SetDay(float hour) { day = Mathf.Clamp(hour, 0, 4); Apply(); }
         public void SetCover(float amount01) { cover = Mathf.Clamp01(amount01); Apply(); }
+
+        /// The weather changes within about four seconds; right after Show it is there at once.
+        public void SetWeather(WeatherKind to, float amount01)
+        {
+            float a = Mathf.Clamp01(amount01); kind = a <= 0 ? WeatherKind.Clear : to; bool cold = land.Climate.Frost > 0.4f; want = default;
+            switch (kind)
+            {
+                case WeatherKind.Rain: want = new Sky { Cover = 0.55f + 0.3f * a, Rain = 0.3f + 0.7f * a, Wet = 0.4f + 0.6f * a, Fog = 0.24f * a, Storm = 0.12f * a }; break;
+                case WeatherKind.Snow: want = new Sky { Cover = 0.30f + 0.35f * a, Snow = 0.2f + 0.8f * a, White = 0.55f * a, Fog = 0.30f * a, Storm = 0.12f * a }; break;
+                case WeatherKind.Storm: want = new Sky { Cover = 0.85f, Rain = cold ? 0 : 1, Snow = cold ? 1 : 0, White = cold ? 0.6f : 0, Wet = cold ? 0 : 1, Fog = (cold ? 0.62f : 0.36f) * a, Storm = 0.35f + 0.65f * a, Lightning = cold ? 0 : a }; break;
+                case WeatherKind.Fog: want = new Sky { Cover = 0.35f * a, Fog = a, Wet = 0.15f * a }; break;
+                case WeatherKind.Ash: want = new Sky { Cover = 0.45f * a, Ash = 0.25f + 0.75f * a, Fog = 0.36f * a, Storm = 0.08f }; break;
+            }
+            if (shownFor < 0.5f) { now = want; Apply(); }
+        }
+
+        // ---------- light, sky and haze ----------
+
+        float view = 1, flash;
 
         public void Apply()
         {
-            Hour a = Sunrise, b = Morning;
-            float t = hour, dim = 1 - 0.8f * cover;
+            int i = Mathf.Min(3, (int)day); Hour a = Hours[i], b = Hours[i + 1]; float t = day - i;
+            var look = land.Climate;
             Color Mix(Color x, Color y) => Color.Lerp(x, y, t);
-            Color Dull(Color c, float k) { float g = c.grayscale; return Color.Lerp(c, new Color(g * 0.92f, g * 0.97f, g * 1.05f, 1) * 0.8f, cover * k); }
+            float hidden = 1 - (1 - 0.92f * cover) * (1 - now.Cover * 0.8f), dim = (1 - 0.8f * cover) * (1 - 0.62f * now.Cover);
+            Color Dull(Color c, float k) { float g = c.grayscale; return Color.Lerp(c, new Color(g * 0.92f, g * 0.97f, g * 1.05f, 1) * 0.86f, hidden * k); }
 
-            SunDirection = Vector3.Slerp(a.Sun, b.Sun, t).normalized;
+            float strength;
+            if (i == 3)         // sunset, then moonrise
+            {
+                bool moon = t >= 0.5f; float k = Mathf.Abs(t - 0.5f) * 2;
+                SunDirection = moon ? b.Sun : Towards(256 + 5 * t, Mathf.Lerp(2, 12, k));
+                strength = (moon ? b.Strength : a.Strength) * k; sun.color = moon ? b.Light : Color.Lerp(Rgb(0xFF7040), a.Light, k);
+            }
+            else { SunDirection = Vector3.Slerp(a.Sun, b.Sun, t).normalized; strength = Mathf.Lerp(a.Strength, b.Strength, t); sun.color = Mix(a.Light, b.Light); }
+            float night = Mathf.Lerp(a.Night, b.Night, t);
+            sun.color *= look.Light;
             sun.transform.rotation = Quaternion.LookRotation(-SunDirection);
-            sun.color = Mix(a.Light, b.Light);
-            sun.intensity = Mathf.Lerp(a.Strength, b.Strength, t) * dim;
-            sun.shadowStrength = 0.86f * (1 - 0.5f * cover);
+            sun.intensity = strength * dim;
+            sun.shadowStrength = 0.88f * (1 - 0.6f * hidden);
 
-            Color horizon = Dull(Mix(a.Horizon, b.Horizon), 0.75f), haze = Dull(Mix(a.Haze, b.Haze), 0.75f);
-            sky.SetColor("_TopColor", Dull(Mix(a.Top, b.Top), 0.55f));
-            sky.SetColor("_HorizonColor", horizon);
-            sky.SetColor("_GroundColor", haze);
-            sky.SetColor("_SunColor", Mix(a.Disc, b.Disc) * (1 - 0.9f * cover));
-            sky.SetVector("_SunDirection", SunDirection);
+            Color ashen = new Color(0.62f, 0.58f, 0.60f);
+            Color Tone(Color c) => Color.Lerp(c * look.Haze, ashen * c.grayscale * 1.35f, 0.7f * now.Ash);
+            Color horizon = Tone(Dull(Mix(a.Horizon, b.Horizon), 0.8f)), haze = Tone(Dull(Mix(a.Haze, b.Haze), 0.8f)), top = Dull(Mix(a.Top, b.Top) * look.SkyTop, 0.75f), middle = Tone(Dull(Mix(a.Middle, b.Middle), 0.8f));
+            float thick = Mathf.Clamp01(now.Fog * 1.15f);
+            top = Color.Lerp(top, haze, thick * 0.8f); middle = Color.Lerp(middle, haze, thick); horizon = Color.Lerp(horizon, haze, thick);
+            sky.SetColor("_Top", top); sky.SetColor("_Middle", middle); sky.SetColor("_Horizon", horizon);
+            sky.SetColor("_SunColour", Mix(a.Disc, b.Disc) * ((1 - 0.95f * hidden) * (i == 3 ? Mathf.Clamp01(1 - t * 2) : 1)));
+            Vector3 way = i == 3 ? Towards(256 + 5 * t, Mathf.Lerp(12, -9, t * 2)) : SunDirection;
+            sky.SetVector("_SunWay", new Vector4(way.x, way.y, way.z, 1)); sky.SetVector("_MoonWay", moonWay);
+            sky.SetVector("_Night", new Vector4(night * (1 - 0.95f * hidden) * (1 - thick), look.Aurora, Mathf.Clamp01(look.HighClouds + now.Cover), flash));
+            Color cloud = Dull(Mix(a.Cloud, b.Cloud), 0.8f) * (1 - 0.34f * hidden), shade = Dull(Mix(a.CloudShade, b.CloudShade), 0.8f) * (1 - 0.30f * hidden);
+            sky.SetColor("_Cloud", cloud);
+            Shader.SetGlobalVector(CloudLightId, cloud.linear); Shader.SetGlobalVector(CloudShadeId, shade.linear);
 
             RenderSettings.skybox = sky;
             RenderSettings.sun = sun;
             RenderSettings.fog = true; RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = haze;
-            RenderSettings.fogStartDistance = Mathf.Lerp(a.HazeFrom, b.HazeFrom, t); RenderSettings.fogEndDistance = Mathf.Lerp(a.HazeTo, b.HazeTo, t);
+            // In fog the giant sees farther than a man, or he would not find his people
+            float far = Mathf.Lerp(a.HazeTo, b.HazeTo, t) * look.HazeReach;
+            RenderSettings.fogStartDistance = Mathf.Lerp(Mathf.Lerp(a.HazeFrom, b.HazeFrom, t), 4, Mathf.Clamp01(now.Fog * 2)); RenderSettings.fogEndDistance = far * Mathf.Pow(330 * view / far, now.Fog);
+            Color glow = (Mix(a.Light, b.Light) * look.Light).linear;
+            Shader.SetGlobalVector(HazeId, new Vector4(glow.r, glow.g, glow.b, Mathf.Lerp(a.Glow, b.Glow, t) * (1 - 0.8f * hidden)));
+            mistNow = Color.Lerp(haze, Color.white, 0.25f * (1 - night)).linear; mistNow.a = Mathf.Clamp01(look.Mist * Mathf.Lerp(a.Mist, b.Mist, t) + now.Fog * 0.9f);
+            nightNow = night;
 
-            // Light of the sky from above, of the haze from the sides and of the grass from below.
-            float weak = 1 - 0.25f * cover;
-            Color top = Dull(Mix(a.AmbientTop, b.AmbientTop), 0.6f).linear * weak, side = Dull(Mix(a.AmbientSide, b.AmbientSide), 0.6f).linear * weak, ground = Mix(a.AmbientGround, b.AmbientGround).linear * weak;
+            // Light of the sky from above, of the haze from the sides and of the ground from below. Snow throws light back.
+            float weak = 1 - 0.22f * hidden, white = Mathf.Max(look.Frost, now.White);
+            Color up = Dull(Mix(a.AmbientTop, b.AmbientTop), 0.6f).linear * weak, side = Tone(Dull(Mix(a.AmbientSide, b.AmbientSide), 0.6f)).linear * weak, ground = Color.Lerp(Mix(a.AmbientGround, b.AmbientGround).linear, side, 0.7f * white) * weak;
+            if (flash > 0) { Color f = new Color(0.30f, 0.34f, 0.46f) * flash; up += f; side += f * 0.5f; }
             RenderSettings.ambientMode = AmbientMode.Custom;
             RenderSettings.ambientIntensity = 1;
-            RenderSettings.ambientProbe = Sphere(top, side, ground);
-            Shader.SetGlobalVector(ShaderNames.Wind, new Vector4(WindWay.x, 0, WindWay.z, 0.35f));
-
-            Color cloud = Mix(a.Cloud, b.Cloud) * (1 - 0.22f * cover);
-            cloud.a = 1;
-            foreach (var c in clouds) ShaderNames.SetLook(c.Shape.gameObject, 0, 0, cloud);
+            RenderSettings.ambientProbe = Sphere(up, side, ground);
+            if (gustAge > 90) Shader.SetGlobalVector(ShaderNames.Wind, new Vector4(WindWay.x, 0, WindWay.z, Breeze));
+            Shader.SetGlobalVector(CoverId, new Vector4(now.White, Mathf.Max(land.Climate.Wet, now.Wet), 0.42f * (1 - hidden) * (1 - 0.5f * night), 0));
         }
+
+        Color mistNow; float nightNow;
+        float Breeze => Mathf.Lerp(0.30f, 1, now.Storm);
 
         // top + side + ground as spherical harmonics: value of the normal n is close to side, moved to top or ground by n.y.
         static SphericalHarmonicsL2 Sphere(Color top, Color side, Color ground)
@@ -116,6 +178,7 @@ namespace CM.World
 
         public void Save()
         {
+            shownFor = 0;
             if (saved) return;
             saved = true;
             oldSky = RenderSettings.skybox; oldFog = RenderSettings.fog; oldMode = RenderSettings.fogMode; oldFogColour = RenderSettings.fogColor;
@@ -132,102 +195,7 @@ namespace CM.World
             RenderSettings.fogStartDistance = oldStart; RenderSettings.fogEndDistance = oldEnd; RenderSettings.ambientMode = oldAmbient; RenderSettings.ambientProbe = oldProbe;
             RenderSettings.ambientSkyColor = oldSkyColour; RenderSettings.ambientEquatorColor = oldEquator; RenderSettings.ambientGroundColor = oldGround;
             RenderSettings.sun = oldSun; RenderSettings.ambientIntensity = oldIntensity;
-        }
-
-        // ---------- clouds ----------
-
-        public static readonly Vector3 WindWay = new Vector3(0.94f, 0, 0.34f);
-        const int NearClouds = 13, FarClouds = 16;
-        const float CloudField = 460;           // near clouds fly in a square of this half width and come back on the other side
-
-        sealed class Cloud { public Transform Shape; public Vector3 Pos; public float Size, Shown = 1, Speed; public bool Far; }
-        Cloud[] clouds = System.Array.Empty<Cloud>();
-        public int CloudCount => clouds.Length;
-        public Vector3 CloudAt(int i) => clouds[i].Shape.position;
-        public float CloudShown(int i) => clouds[i].Shown;
-
-        void MakeClouds()
-        {
-            var parent = store.Group("Clouds");
-            clouds = new Cloud[NearClouds + FarClouds];
-            for (int i = 0; i < clouds.Length; i++)
-            {
-                bool far = i >= NearClouds;
-                var shape = art.Create("nature.cloud", parent).transform;
-                Bounds b = SizeOf(shape);
-                float wide = Mathf.Max(0.1f, b.size.x, b.size.z);
-                var c = clouds[i] = new Cloud { Shape = shape, Far = far };
-                if (far)
-                {
-                    float a = (i + 0.7f * Noise.Pick(i, 1)) / FarClouds * Mathf.PI * 2, r = Mathf.Lerp(2300, 3900, Noise.Pick(i, 2));
-                    c.Pos = new Vector3(128 + Mathf.Cos(a) * r, Mathf.Lerp(470, 980, Noise.Pick(i, 3)), 128 + Mathf.Sin(a) * r);
-                    c.Size = Mathf.Lerp(420, 900, Noise.Pick(i, 4)) / wide; c.Speed = 1.2f;
-                }
-                else
-                {
-                    // three lanes beside the middle of the valley more than over it
-                    float lane = (i % 4 - 1.5f) * 210 + (Noise.Pick(i, 5) - 0.5f) * 90;
-                    c.Pos = new Vector3(128 + ((i * 0.381966f) % 1 * 2 - 1) * CloudField, Mathf.Lerp(62, 88, Noise.Pick(i, 6)), 128 + lane);
-                    c.Size = Mathf.Lerp(24, 46, Noise.Pick(i, 7)) / wide; c.Speed = Mathf.Lerp(1.8f, 3f, Noise.Pick(i, 8));
-                }
-                shape.rotation = Quaternion.Euler(0, Noise.Pick(i, 9) * 360, 0);
-                foreach (var r in shape.GetComponentsInChildren<Renderer>()) r.shadowCastingMode = far ? ShadowCastingMode.Off : ShadowCastingMode.On;
-                Place(c);
-            }
-        }
-
-        static Bounds SizeOf(Transform thing)
-        {
-            var renderers = thing.GetComponentsInChildren<Renderer>();
-            if (renderers.Length == 0) return new Bounds(Vector3.zero, Vector3.one);
-            Bounds b = renderers[0].bounds;
-            foreach (var r in renderers) b.Encapsulate(r.bounds);
-            return b;
-        }
-
-        static void Place(Cloud c)
-        {
-            c.Shape.position = c.Pos;
-            float k = c.Size * Mathf.Max(0.001f, c.Shown);
-            c.Shape.localScale = new Vector3(k, k * (c.Far ? 1.1f : 1.3f), k);
-        }
-
-        void MoveClouds(float dt, IPlayerRig rig)
-        {
-            Transform head = rig?.Head;
-            Vector3 eye = head == null ? Vector3.zero : head.position, look = head == null ? Vector3.down : head.forward;
-            bool high = head != null && rig.Scale > 1;
-            foreach (var c in clouds)
-            {
-                c.Pos += WindWay * (c.Speed * dt);
-                float target = 1;
-                if (!c.Far)
-                {
-                    float x = c.Pos.x - 128;
-                    float z = c.Pos.z - 128;
-                    if (x > CloudField) c.Pos.x -= 2 * CloudField;
-                    if (z > CloudField) c.Pos.z -= 2 * CloudField;
-                    target = Mathf.Min(Noise.Step(CloudField, CloudField - 60, Mathf.Abs(x)), Noise.Step(CloudField, CloudField - 60, Mathf.Abs(z)));
-                    // A cloud never stands in the giant's face or between his eyes and the ground he looks at: it gets thin there.
-                    if (high)
-                    {
-                        Vector3 to = c.Pos - eye;
-                        float body = 26, near = new Vector2(to.x, to.z).magnitude;
-                        if (Mathf.Abs(to.y) < 30) target = Mathf.Min(target, Noise.Step(body, body + 30, near));
-                        if (to.y < 0 && look.y < -0.12f)
-                        {
-                            float along = Vector3.Dot(to, look);
-                            if (along > 0) target = Mathf.Min(target, Noise.Step(0.32f, 0.62f, (to - look * along).magnitude / Mathf.Max(20, along)));
-                            // where the line from the eye through the cloud meets the ground: not on the battlefield
-                            Vector3 ground = eye + to * (eye.y / Mathf.Max(1, -to.y));
-                            if (along > 0) target = Mathf.Min(target, Noise.Step(5, 60, LandShape.Outside(ground.x, ground.z)));
-                        }
-                    }
-                }
-                c.Shown = Mathf.MoveTowards(c.Shown, target, dt * 0.7f);
-                if (c.Shape.gameObject.activeSelf != c.Shown > 0.02f) c.Shape.gameObject.SetActive(c.Shown > 0.02f);
-                Place(c);
-            }
+            Shader.SetGlobalVector(CoverId, Vector4.zero); Shader.SetGlobalVector(HazeId, Vector4.zero);
         }
 
         // ---------- mist under the giant ----------
@@ -246,11 +214,12 @@ namespace CM.World
                 m.Triangle(middle, 1 + j, 1 + i);
                 for (int k = 0; k < 2; k++) { int a = 1 + k * sides + i, b = 1 + k * sides + j; m.Triangle(a, b, a + sides); m.Triangle(b, b + sides, a + sides); }
             }
-            var material = store.Material(ShaderNames.Glow, " mist");
-            material.SetColor("_Color", new Color(0.86f, 0.9f, 1f, 1));
-            mist = store.Show(m.ToMesh("Mist"), material, store.Root, false).transform;
+            mistMaterial = store.Material(ShaderNames.Glow, " mist");
+            mistMaterial.SetColor("_Color", new Color(0.86f, 0.9f, 1f, 1));
+            mist = store.Show(m.ToMesh("Mist"), mistMaterial, store.Root, false).transform;
             mist.gameObject.SetActive(false);
         }
+        Material mistMaterial;
 
         void MoveMist(IPlayerRig rig)
         {
@@ -263,89 +232,9 @@ namespace CM.World
             mist.localScale = Vector3.one * (0.42f * rig.Scale);
         }
 
-        // ---------- smoke ----------
-
-        const int PuffsEach = 20;
-        sealed class Puff { public Vector3 Foot, Push, Speed, Pos; public float Age, Life, Size; public Vector3[] Shape; public bool Village; }
-        Puff[] puffs = System.Array.Empty<Puff>();
-        // all puffs of one colour are one mesh, so that smoke costs two draw calls
-        sealed class SmokeMesh { public Mesh Mesh; public Vector3[] Points; }
-        SmokeMesh villageSmoke, campSmoke;
-
-        void MakeSmoke()
-        {
-            puffs = new Puff[land.Look.Smoke.Length * PuffsEach];
-            for (int i = 0; i < puffs.Length; i++)
-            {
-                var from = land.Look.Smoke[i / PuffsEach];
-                bool village = from.Id == "village";
-                float life = village ? 13 : 16;
-                puffs[i] = new Puff
-                {
-                    Foot = new Vector3(from.X, land.Stand(from.X, from.Z) + (village ? 5.2f : 0.8f), from.Z), Village = village,
-                    Life = life, Age = (i % PuffsEach + 0.4f * Noise.Pick(i, 1)) / PuffsEach * life, Size = from.Scale * Mathf.Lerp(1.0f, 1.35f, Noise.Pick(i, 2))
-                };
-            }
-            var parent = store.Group("Smoke");
-            villageSmoke = OneSmoke(true, Rgb(0xEFF0F4), parent); campSmoke = OneSmoke(false, Rgb(0xB4ACB8), parent);
-            MoveSmoke(0);
-        }
-
-        SmokeMesh OneSmoke(bool village, Color tint, Transform parent)
-        {
-            var m = new MeshBuilder();
-            for (int i = 0; i < puffs.Length; i++)
-            {
-                if (puffs[i].Village != village) continue;
-                int first = m.Points.Count;
-                m.Lump(Vector3.zero, new Vector3(1, 0.9f, 1), new Color(0.83f, 0.84f, 0.88f), Color.white, true, 0.17f, i * 5);
-                puffs[i].Shape = m.Points.GetRange(first, m.Points.Count - first).ToArray();
-            }
-            if (m.Points.Count == 0) return null;
-            // Light from above on every puff alike: many puffs look like one column and not like a pile of balls.
-            for (int i = 0; i < m.Normals.Count; i++) m.Normals[i] = Vector3.Slerp(m.Normals[i], Vector3.up, 0.7f).normalized;
-            var made = new SmokeMesh { Mesh = m.ToMesh("Smoke"), Points = new Vector3[m.Points.Count] };
-            made.Mesh.MarkDynamic();
-            var material = store.Material(ShaderNames.Painted, village ? " smoke" : " camp smoke");
-            material.SetColor(ShaderNames.Tint, tint);
-            store.Show(made.Mesh, material, parent, false);
-            return made;
-        }
-
-        void MoveSmoke(float dt)
-        {
-            int villagePoint = 0, campPoint = 0;
-            Bounds villageBounds = default, campBounds = default;
-            for (int i = 0; i < puffs.Length; i++)
-            {
-                var p = puffs[i];
-                p.Age += dt;
-                if (p.Age > p.Life) { p.Age -= p.Life; p.Push = p.Speed = Vector3.zero; }
-                p.Push += p.Speed * dt; p.Speed *= Mathf.Exp(-1.3f * dt);
-                float t = p.Age / p.Life;
-                float size = p.Size * Mathf.Lerp(0.5f, 1.5f + 1.3f * Noise.Pick(i, 5), Mathf.Sqrt(t)) * (1 - Noise.Step(0.55f, 1, t));
-                Vector3 sway = new Vector3(Mathf.Sin(p.Age * 0.9f + i), 0, Mathf.Cos(p.Age * 0.7f + i * 2)) * (0.5f * t)
-                    + new Vector3(Noise.Pick(i, 6) - 0.5f, Noise.Pick(i, 7) - 0.5f, Noise.Pick(i, 8) - 0.5f) * (2.2f * p.Size * Mathf.Sqrt(t));
-                p.Pos = p.Foot + Vector3.up * (15 * p.Size * Mathf.Pow(t, 0.8f)) + WindWay * (9 * t * t) + sway + p.Push;
-                var points = p.Village ? villageSmoke.Points : campSmoke.Points;
-                int at = p.Village ? villagePoint : campPoint;
-                var box = new Bounds(p.Pos, Vector3.one * (size * 2.5f));
-                if (p.Village) { if (at == 0) villageBounds = box; else villageBounds.Encapsulate(box); villagePoint += p.Shape.Length; }
-                else { if (at == 0) campBounds = box; else campBounds.Encapsulate(box); campPoint += p.Shape.Length; }
-                for (int k = 0; k < p.Shape.Length; k++) points[at + k] = p.Pos + p.Shape[k] * size;
-            }
-            Update(villageSmoke, villageBounds); Update(campSmoke, campBounds);
-        }
-
-        static void Update(SmokeMesh smoke, Bounds bounds)
-        {
-            if (smoke == null) return;
-            smoke.Mesh.SetVertices(smoke.Points, 0, smoke.Points.Length, MeshUpdateFlags.DontRecalculateBounds);
-            smoke.Mesh.bounds = bounds;
-        }
-
         // ---------- wind of the hero ----------
 
+        public static readonly Vector3 WindWay = new Vector3(0.94f, 0, 0.34f);
         const int LeafCount = 72;
         readonly Vector3[] leafPos = new Vector3[LeafCount], leafSpeed = new Vector3[LeafCount], leafPoints = new Vector3[LeafCount * 3];
         readonly float[] leafLife = new float[LeafCount];
@@ -355,16 +244,17 @@ namespace CM.World
 
         void MakeLeaves()
         {
-            var m = new MeshBuilder();
-            Color[] colours = { MeshBuilder.Hex(0x9CC060), MeshBuilder.Hex(0xD9B650), MeshBuilder.Hex(0x6FA84A), MeshBuilder.Hex(0xE8E2C8) };
+            var m = new MeshBuilder { Rich = true, Precise = true, Pen = new Vector4(0, 0, -1, 0), More = new Vector4(0.4f, 0, 0, 0) };
+            bool white = land.Climate.Frost > 0.4f;
+            Color[] colours = white ? new[] { MeshBuilder.Hex(0xEAF0FA), MeshBuilder.Hex(0xFFFFFF), MeshBuilder.Hex(0xD6E2F2), MeshBuilder.Hex(0xF4F6FA) } : new[] { MeshBuilder.Hex(0x9CC060), MeshBuilder.Hex(0xD9B650), MeshBuilder.Hex(0x6FA84A), MeshBuilder.Hex(0xE8E2C8) };
             for (int i = 0; i < LeafCount; i++)
             {
                 int k = m.Corner(Vector3.zero, Vector3.up, colours[i % 4]);
                 m.Corner(Vector3.zero, Vector3.up, colours[i % 4]); m.Corner(Vector3.zero, Vector3.up, colours[i % 4]);
-                m.Triangle(k, k + 1, k + 2); m.Triangle(k, k + 2, k + 1);
+                m.Triangle(k, k + 1, k + 2);
             }
             leafMesh = m.ToMesh("Leaves"); leafMesh.MarkDynamic();
-            leafObject = store.Show(leafMesh, store.Material(ShaderNames.Painted), store.Root, false).gameObject;
+            leafObject = store.Show(leafMesh, store.Material("CM/Foliage", " leaves"), store.Root, false).gameObject;
             leafObject.SetActive(false);
         }
 
@@ -381,11 +271,6 @@ namespace CM.World
                 leafSpeed[i] = direction * Mathf.Lerp(8, 19, Noise.Pick(i, 25)) + Vector3.up * Mathf.Lerp(2, 7, Noise.Pick(i, 26));
             }
             leafObject.SetActive(true);
-            foreach (var p in puffs)
-            {
-                Vector3 to = p.Pos - origin;
-                if (new Vector2(to.x, to.z).magnitude < radius + 6) p.Speed += direction * 14;
-            }
         }
 
         void MoveGust(float dt)
@@ -394,7 +279,7 @@ namespace CM.World
             gustAge += dt;
             float radius = gustRadius * Mathf.Clamp01(gustAge / GustOut) * (1 - Noise.Step(1.2f, GustEnd, gustAge));
             Shader.SetGlobalVector(ShaderNames.Gust, new Vector4(gustAt.x, gustAt.y, gustAt.z, radius));
-            float strength = 0.35f + 0.65f * (1 - Noise.Step(0.3f, GustEnd, gustAge));
+            float strength = Mathf.Max(Breeze, Breeze + (1 - Breeze) * (1 - Noise.Step(0.3f, GustEnd, gustAge)));
             Vector3 way = Vector3.Slerp(gustWay, WindWay, Noise.Step(0.8f, GustEnd, gustAge));
             Shader.SetGlobalVector(ShaderNames.Wind, new Vector4(way.x, way.y, way.z, strength));
 
@@ -416,11 +301,44 @@ namespace CM.World
             if (any || gustAge < GustEnd) return;
             gustAge = 99;
             leafObject.SetActive(false);
-            Shader.SetGlobalVector(ShaderNames.Gust, Vector4.zero);
+            Shader.SetGlobalVector(ShaderNames.Gust, Vector4.zero); Shader.SetGlobalVector(ShaderNames.Wind, new Vector4(WindWay.x, 0, WindWay.z, Breeze));
         }
 
         public bool GustActive => gustAge < 90;
 
-        public void Tick(float dt, IPlayerRig rig) { MoveClouds(dt, rig); MoveMist(rig); MoveSmoke(dt); MoveGust(dt); }
+        // ---------- each picture ----------
+
+        float flashWait = 7, flashAge = 9; int flashes;
+        /// Light of a far flash of lightning, 0..1. It comes and goes softly and never more often than once in 7 seconds: nobody may get a fit from it.
+        public float Flash => flash;
+
+        static bool Same(in Sky a, in Sky b) => a.Cover == b.Cover && a.Rain == b.Rain && a.Snow == b.Snow && a.Ash == b.Ash && a.Storm == b.Storm && a.Fog == b.Fog && a.White == b.White && a.Wet == b.Wet && a.Lightning == b.Lightning;
+        static float Go(float from, float to, float step) => Mathf.MoveTowards(from, to, step);
+
+        public void Tick(float dt, IPlayerRig rig)
+        {
+            shownFor += dt;
+            bool changed = false;
+            if (!Same(now, want))
+            {
+                float s = dt * 0.26f;
+                now = new Sky { Cover = Go(now.Cover, want.Cover, s), Rain = Go(now.Rain, want.Rain, s), Snow = Go(now.Snow, want.Snow, s), Ash = Go(now.Ash, want.Ash, s), Storm = Go(now.Storm, want.Storm, s), Fog = Go(now.Fog, want.Fog, s),
+                    White = Go(now.White, want.White, dt * 0.03f), Wet = Go(now.Wet, want.Wet, dt * (want.Wet > now.Wet ? 0.12f : 0.04f)), Lightning = Go(now.Lightning, want.Lightning, s) };
+                changed = true;
+            }
+            float see = 0.6f * Mathf.Pow(Mathf.Max(1, rig == null ? 1 : rig.Scale), 0.26f);
+            if (Mathf.Abs(see - view) > 0.01f) { view = see; changed = true; }
+            if (now.Lightning > 0.1f || flashAge < 2)
+            {
+                flashWait -= dt; flashAge += dt;
+                if (flashWait <= 0 && now.Lightning > 0.1f) { flashAge = 0; flashWait = 7 + 9 * Noise.Pick(++flashes, 88); }
+                float f = flashAge < 0.25f ? Noise.Step(0, 0.25f, flashAge) : 1 - Noise.Step(0.25f, 1.3f, flashAge);
+                f *= 0.6f * now.Lightning;
+                if (f != flash) { flash = f; changed = true; }
+            }
+            if (changed) Apply();
+            air.Tick(dt, rig, new Vector4(now.Rain, now.Snow, now.Ash, now.Storm), nightNow, mistNow);
+            MoveMist(rig); MoveGust(dt);
+        }
     }
 }

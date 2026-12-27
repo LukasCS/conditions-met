@@ -38,7 +38,7 @@ namespace CM.Battle
         public void Watch(ISim sim)
         {
             wait -= Rules.StepSeconds;
-            BuildingView hall = field.Buildings.FindKind(BuildingKind.Hall, Team.Player);
+            BuildingView hall = field.Buildings.FindRole(BuildingRole.Hall, Team.Player);
             if (hall != null)
             {
                 if (hurtNow == null && hallHp >= 0 && hall.Hp < hallHp - 0.01f) hurtNow = Attacker(hall) ?? hall.Pos;

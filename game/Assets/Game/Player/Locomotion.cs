@@ -95,7 +95,9 @@ namespace CM.Player
         }
 
         static bool Bare(IHand h) => h.Source == HandSourceKind.TrackedHand || h.Source == HandSourceKind.Script;
-        static bool Grips(IHand h, IHandGestures g) => h.GripHeld && !h.PinchHeld && !g.SweepHeld(h.Side);
+        /// A closed hand pulls the land, except when it sows or holds the banner high.
+        static bool Grips(IHand h, IHandGestures g) => h.GripHeld && !h.PinchHeld && !g.SweepHeld(h.Side)
+            && !(g is IPeopleHands p && (p.SeedFalls(h.Side, out _) || p.BannerHeld(h.Side, out _)));
         Vector3 Real(IHand h, bool pinch) => rig.Offset.InverseTransformPoint(pinch ? h.PinchPoint : h.Palm.position);
         static float Angle(Vector3 l, Vector3 r) => Mathf.Atan2(r.x - l.x, r.z - l.z) * Mathf.Rad2Deg;
     }

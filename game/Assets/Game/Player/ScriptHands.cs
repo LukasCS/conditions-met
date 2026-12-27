@@ -9,7 +9,7 @@ namespace CM.Player
     /// ClearSelectionDown, ThrowWind, StrikeMeteor) becomes visible at the start of the next frame, for exactly one frame, to all
     /// scripts. So it does not matter when in a frame the test calls. SetPinch(true) and SetPinch(false) in one frame are a full click
     /// over two frames. Without frames (new ScriptHands() in an edit mode test) everything is visible at once.
-    public sealed class ScriptHands : IHands, IHandGestures
+    public sealed class ScriptHands : IHands, IHandGestures, IPeopleHands
     {
         public readonly ScriptHand LeftHand, RightHand;
         Vector2 turn, nextTurn;
@@ -35,6 +35,13 @@ namespace CM.Player
         public bool MeteorStruck(Side side, out Vector3 point) => Hand(side).MeteorFrame(out point);
         public bool HealHeld(Side side) => Hand(side).Heal;
         public bool SweepHeld(Side side) => Hand(side).Sweep;
+
+        public bool StampDown(Side side, out Vector3 point) => Hand(side).Now(ScriptHand.StampEvent, out point);
+        public bool PulledUp(Side side, out Vector3 point) => Hand(side).Now(ScriptHand.PullEvent, out point);
+        public bool Threw(Side side, out Vector3 velocity) => Hand(side).Now(ScriptHand.ThrowEvent, out velocity);
+        public bool FingerDraws(Side side, out Vector3 point) { point = Hand(side).Finger ?? default; return Hand(side).Finger.HasValue; }
+        public bool SeedFalls(Side side, out Vector3 point) { point = Hand(side).Seeds ?? default; return Hand(side).Seeds.HasValue; }
+        public bool BannerHeld(Side side, out Vector3 point) { point = Hand(side).Banner ?? default; return Hand(side).Banner.HasValue; }
 
         internal void StartFrames() { frames = LeftHand.Frames = RightHand.Frames = true; }
 
@@ -130,6 +137,19 @@ namespace CM.Player
         public void ThrowWind(Vector3 direction) { windDirection = direction.normalized; nextWind = true; windFrame = Time.frameCount; }
         public void StrikeMeteor(Vector3 point) { meteorPoint = point; nextMeteor = true; meteorFrame = Time.frameCount; }
 
+        // The gestures of the peoples. One frame: Stamp, PullUp, Throw. While the value is not null: Finger, Seeds, Banner.
+        internal const int StampEvent = 0, PullEvent = 1, ThrowEvent = 2;
+        readonly Vector3[] eventAt = new Vector3[3];
+        readonly bool[] eventNow = new bool[3], eventNext = new bool[3];
+        readonly int[] eventFrame = { -1, -1, -1 };
+        void Tell(int what, Vector3 value) { eventAt[what] = value; eventNext[what] = true; eventFrame[what] = Time.frameCount; }
+        internal bool Now(int what, out Vector3 value) { value = eventAt[what]; return Frames ? eventNow[what] : eventFrame[what] == Time.frameCount; }
+        public void Stamp(Vector3 point) => Tell(StampEvent, point);
+        public void PullUp(Vector3 point) => Tell(PullEvent, point);
+        /// Real metres per second, in the directions of the world. The hand must still let go: SetPinch(false) in the same frame.
+        public void Throw(Vector3 velocity) => Tell(ThrowEvent, velocity);
+        public Vector3? Finger, Seeds, Banner;
+
         public bool WindFrame(out Vector3 direction) { direction = windDirection; return Frames ? wind : windFrame == Time.frameCount; }
         public bool MeteorFrame(out Vector3 point) { point = meteorPoint; return Frames ? meteor : meteorFrame == Time.frameCount; }
 
@@ -141,6 +161,7 @@ namespace CM.Player
             if (gripChanged) GripHeld = grips.Dequeue();
             wind = nextWind; nextWind = false;
             meteor = nextMeteor; nextMeteor = false;
+            for (int i = 0; i < 3; i++) { eventNow[i] = eventNext[i]; eventNext[i] = false; }
         }
 
         public Pose Joint(HandJoint joint)

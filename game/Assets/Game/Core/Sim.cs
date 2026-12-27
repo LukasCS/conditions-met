@@ -1,11 +1,12 @@
 // The simulation: state, one step, copy and hash. Plain C#, 20 steps per second, no clock, no memory made during a step.
-// DESIGN.md sections 6, 7, 8.3, 9 and 15.6. The other parts are in Sim.*.cs.
+// DESIGN.md sections 6, 7, 8.3, 9 and 15.6. The other parts are in Sim.*.cs. EVERY NEW FIELD needs a line in Sim.State.cs (copy, save, hash).
 using System;
 using System.Collections.Generic;
 
 namespace CM.Core
 {
-    internal enum Job : byte { None, Move, AttackMove, Path, Attack, Gather, Build, Deliver, Flee, Raid, Guard, RunAway }
+    /// Follow = with the banner, Haul = a cart on its way, Graze = a herd beast at its pen.
+    internal enum Job : byte { None, Move, AttackMove, Path, Attack, Gather, Build, Deliver, Flee, Raid, Guard, RunAway, March, Leave, Follow, Haul, Graze }
     internal enum Working : byte { No, Gather, Build, Deliver, Fight }
 
     /// Everything about a unit that is not in UnitState. Only values, so that one assignment copies all of it.
@@ -23,6 +24,11 @@ namespace CM.Core
         public int PushSteps;
         public int Wave, Stage; public WaveWay Way;
         public V2 Want, Next, NextGoal; public int WantCell, NextLeft;
+        public int Passage; public bool PassageBack; public float PassageLeft;      // on its way under the ground: id, from B to A, seconds
+        public int PassageFrom;                         // Passage is a building: the building where it goes in
+        public int LastFight, Blocker;                  // step + 1 of its last blow or wound; the piece of wall that stands between it and its target
+        public float NoThrow, Glad;                     // Gorrak: seconds until it can be thrown again, and seconds of joy after a flight
+        public bool Fast;                               // hears the drums
     }
 
     internal struct BuildingMind
@@ -31,6 +37,8 @@ namespace CM.Core
         public int Queue, Worker, RallyNode;
         public float TrainLeft, ArrowLeft;
         public int Builders;
+        public bool HeldOpen;                           // a gate that the player holds open
+        public bool OnWay; public V2 Way;               // a building that walks: the point it goes to now
     }
 
     internal struct Shot { public int Target, From; public float Left, Damage; }
@@ -61,6 +69,8 @@ namespace CM.Core
 
         internal readonly Ground Ground;
         readonly ValleyData valley;
+        readonly MissionData mission;
+        readonly MissionLogic logic;                            // has no fields, see MissionLogic
         readonly short[] nodeAt = new short[Ground.Count];      // slot + 1 of the living node in a cell
         readonly SimMap map;
 
@@ -73,6 +83,11 @@ namespace CM.Core
         bool hornBlown, wave4Beaten;
         float healLeft; V2 healPos;
         float avatarLeft;
+        WeatherKind weather; float weatherAmount, hour = 1;
+        readonly int[] numbers = new int[64]; readonly float[] values = new float[64];      // the memory of the mission
+        readonly int[] startedIds;                              // MissionData.Buildings -> id
+        readonly List<GoalState> goals = new List<GoalState>();
+        readonly List<PassageState> passages = new List<PassageState>();
 
         // working memory of one step, never part of the state
         readonly short[] gridHead = new short[G * G], gridNext = new short[Rules.MaxUnits];
@@ -87,11 +102,22 @@ namespace CM.Core
         public IReadOnlyList<BuildingState> Buildings => buildings;
         public IReadOnlyList<NodeState> Nodes => nodes;
         public IValleyMap Map => map;
+        public MissionData Mission => mission;
+        public IReadOnlyList<GoalState> Goals => goals;
+        public IReadOnlyList<PassageState> Passages => passages;
+        public WeatherKind Weather => weather;
+        public float WeatherAmount => weatherAmount;
+        public float Hour => hour;
+        public V2 Heart { get { int b = BuildingSlot(hallId); return b >= 0 ? B[b].Pos : mission.Home; } }
 
         // ---------------------------------------------------------------- start
 
-        Sim(ValleyMap land)
+        Sim(MissionData mission, ValleyMap land)
         {
+            this.mission = mission;
+            logic = mission.Logic?.Invoke();
+            startedIds = new int[mission.Buildings.Length];
+            for (int i = 0; i < mission.Goals.Length; i++) goals.Add(new GoalState { Shown = !mission.Goals[i].Secret });
             Ground = new Ground(land);
             valley = land.Data;
             map = new SimMap(this);
@@ -100,39 +126,61 @@ namespace CM.Core
             for (int i = 0; i < Nd.Length; i++) Nd[i] = new NodeState();
         }
 
-        public Sim(MatchSetup setup) : this(ValleyData.MapOf(setup.ValleyId))
+        static string ValleyOf(MatchSetup s) => string.IsNullOrEmpty(s.ValleyId) ? MissionBook.Of(s.MissionId).ValleyId : s.ValleyId;
+
+        public Sim(MatchSetup setup) : this(MissionBook.Of(setup.MissionId), ValleyData.MapOf(ValleyOf(setup)))
         {
             Setup = CopyOf(setup);
+            Setup.ValleyId = valley.Id;
             random = (uint)setup.Seed * 2654435761u ^ 0x9E3779B9u;
             if (random == 0) random = 1;
-            Player.Food = Rules.StartFood; Player.Wood = Rules.StartWood; Player.Gold = Rules.StartGold;
+            Player.Food = mission.Food >= 0 ? mission.Food : Rules.StartFood; Player.Wood = mission.Wood >= 0 ? mission.Wood : Rules.StartWood;
+            Player.Gold = mission.Gold >= 0 ? mission.Gold : Rules.StartGold; Player.Stone = mission.Stone; Player.Age = mission.Age;
+            weather = mission.Weather; weatherAmount = mission.WeatherAmount; hour = mission.Hour;
             Player.HeroLevel = Math.Max(1, Math.Min(Rules.MaxLevel, setup.HeroLevel));
             Player.HeroXp = Math.Max(setup.HeroXp, Rules.XpForLevel(Player.HeroLevel));
             UpdateHero();
 
             PlaceNodes();
-            hallId = AddBuilding(BuildingKind.Hall, Team.Player, valley.Hall, 0, 1).Id;
-            B[BuildingSlot(hallId)].Rally = valley.HallRally;
-            totemId = AddBuilding(BuildingKind.WarTotem, Team.Enemy, valley.Totem, 0, 1).Id;
-            foreach (var h in valley.Huts) AddBuilding(BuildingKind.EnemyHut, Team.Enemy, h, 0, 1);
+            Race race = setup.Race;
+            if (mission.HasHall)
+            {
+                hallId = AddBuilding(Peoples.Building(race, BuildingRole.Hall), Team.Player, mission.Home, 0, 1).Id;
+                B[BuildingSlot(hallId)].Rally = mission.Rally;
+            }
+            for (int i = 0; i < mission.Buildings.Length; i++)
+            {
+                StartBuilding b = mission.Buildings[i];
+                startedIds[i] = AddBuilding(b.Kind, b.Team, b.Pos, b.QuarterTurns, 1)?.Id ?? 0;
+            }
+            if (mission.WinBuilding >= 0) totemId = startedIds[mission.WinBuilding];
+            foreach (StartPassage w in mission.Passages) OpenPassage(w.A, w.B, w.Team);
 
-            for (int i = 0; i < Rules.StartVillagers; i++) AddUnit(UnitKind.Villager, Team.Player, new V2(63 + i * 2.5f, 71));
+            UnitKind worker = Peoples.Unit(race, UnitRole.Worker), foot = Peoples.Unit(race, UnitRole.Foot), ranged = Peoples.Unit(race, UnitRole.Ranged);
+            for (int i = 0; i < mission.Workers; i++) AddUnit(worker, Team.Player, new V2(mission.WorkersAt.X + i % 10 * 2.5f, mission.WorkersAt.Z - i / 10 * 2.5f));
             bool legion = setup.Gift == GiftKind.LegionsCall;
-            int swords = legion ? Rules.LegionSwordsmen : Rules.StartSwordsmen, archers = legion ? Rules.LegionArchers : 0;
+            int swords = legion ? Rules.LegionSwordsmen : mission.Soldiers, archers = legion ? Rules.LegionArchers : 0;
             for (int i = 0; i < swords + archers; i++)
             {
-                int s = AddUnit(i < swords ? UnitKind.Swordsman : UnitKind.Archer, Team.Player, new V2(73 + i / 4 * 2, 60 + i % 4 * 2));
-                if (s >= 0) M[s].FreePop = i >= Rules.StartSwordsmen;
+                int s = AddUnit(i < swords ? foot : ranged, Team.Player, new V2(mission.SoldiersAt.X + i / 4 * 2, mission.SoldiersAt.Z + i % 4 * 2));
+                if (s >= 0) M[s].FreePop = i >= mission.Soldiers;
             }
-            if (setup.Gift == GiftKind.AvatarOfWar) AddUnit(UnitKind.Avatar, Team.Player, new V2(70, 68));
+            if (setup.Gift == GiftKind.AvatarOfWar) AddUnit(UnitKind.Avatar, Team.Player, mission.HeroAt);
 
-            for (int i = 0; i < valley.Garrison.Length; i++)
+            for (int i = 0; i < mission.Garrison.Length; i++)
             {
-                double a = i * 2 * Math.PI / valley.Garrison.Length;
-                int s = AddUnit(valley.Garrison[i], Team.Enemy, valley.Totem + new V2((float)Math.Cos(a) * 9, (float)Math.Sin(a) * 9));
-                if (s >= 0) M[s].Job = Job.Guard;
+                double a = i * 2 * Math.PI / mission.Garrison.Length;
+                int s = AddUnit(mission.Garrison[i], Team.Enemy, mission.GarrisonAt + new V2((float)Math.Cos(a) * 9, (float)Math.Sin(a) * 9));
+                if (s >= 0) { M[s].Job = Job.Guard; M[s].GroupGoal = mission.GarrisonAt; }
             }
+            foreach (StartUnit u in mission.Units)
+                for (int i = 0, n = Math.Max(1, u.Count), row = (int)Math.Ceiling(Math.Sqrt(n)); i < n; i++)
+                {
+                    int s = AddUnit(u.Kind, u.Team, u.Pos + new V2((i % row - (row - 1) * 0.5f) * 1.8f, (i / row - (row - 1) * 0.5f) * 1.8f));
+                    if (s >= 0 && u.Order != MissionOrder.None) Order(U[s].Id, u.Order, u.To.Length > 0 ? u.To : U[s].Pos);
+                }
             CountPopulation();
+            logic?.Begin(this);
             events.Clear();      // what is there at the start is not news
         }
 
@@ -152,6 +200,7 @@ namespace CM.Core
             bool Free(V2 p) => Ground.Land.Walkable(p) && nodeAt[Ground.CellOf(p)] == 0;
 
             foreach (var g in valley.Gold) Add(ResourceKind.Gold, g, Rules.GoldRock);
+            foreach (var g in valley.Stone) Add(ResourceKind.Stone, g, Rules.StoneRock);
             foreach (var c in valley.Berries)
                 for (int i = 0; i < 6; i++)
                     Add(ResourceKind.Food, c.Centre + new V2((float)Math.Cos(i * Math.PI / 3), (float)Math.Sin(i * Math.PI / 3)) * (c.R * (0.85f + 0.3f * Next01())), Rules.BushFood);
@@ -176,7 +225,9 @@ namespace CM.Core
             if (Result == MatchResult.Lost) return;
             Ground.NewStep();
             while (commands.Count > 0) Run(commands.Dequeue());
+            StepMission();
             StepWaves();
+            StepSpecials();
             BuildGrid();
             StepPowers();
             StepTargets();
@@ -196,14 +247,24 @@ namespace CM.Core
         {
             if (Result != MatchResult.Running) return;
             // The Hall first: when both fall in the same step, the hero is dead.
-            if (BuildingSlot(hallId) < 0) { Result = MatchResult.Lost; Emit(SimEventType.Lost, hallId, 0, valley.Hall); }
-            else if (BuildingSlot(totemId) < 0)
+            if (mission.HasHall && BuildingSlot(hallId) < 0) LoseAt(mission.Home, hallId);
+            else if (totemId != 0 && BuildingSlot(totemId) < 0)
             {
-                Result = MatchResult.Won;
-                Emit(SimEventType.Won, totemId, 0, valley.Totem);
-                for (int i = 0; i < M.Length; i++)
-                    if (M[i].Used && U[i].Team == Team.Enemy) { M[i].Job = Job.RunAway; M[i].Enemy = 0; M[i].Goal = new V2(236, 244); M[i].GroupGoal = M[i].Goal; }
+                // A mission that is only data: its goals are this building.
+                if (logic == null) for (int i = 0; i < goals.Count; i++) if (!mission.Goals[i].Optional) SetGoal(i, mission.Goals[i].Need);
+                WinAt(mission.Buildings[mission.WinBuilding].Pos, totemId);
             }
+        }
+
+        void LoseAt(V2 pos, int what = 0) { if (Result != MatchResult.Running) return; Result = MatchResult.Lost; Emit(SimEventType.Lost, what, 0, pos); }
+
+        void WinAt(V2 pos, int what = 0)
+        {
+            if (Result != MatchResult.Running) return;
+            Result = MatchResult.Won;
+            Emit(SimEventType.Won, what, 0, pos);
+            for (int i = 0; i < M.Length; i++)
+                if (M[i].Used && U[i].Team == Team.Enemy) { M[i].Job = Job.RunAway; M[i].Enemy = 0; M[i].Goal = mission.FleeTo; M[i].GroupGoal = M[i].Goal; }
         }
 
         // ---------------------------------------------------------------- events, chance, ids
@@ -212,7 +273,10 @@ namespace CM.Core
         {
             if (events.Count >= EventLimit) events.RemoveRange(0, EventLimit / 4);     // nobody reads them: forget the oldest
             events.Add(new SimEvent { Type = type, A = a, B = b, Pos = pos, Pos2 = pos2, Value = value, Reason = reason });
+            if (logic != null && !telling) { telling = true; logic.Event(this, events[events.Count - 1]); telling = false; }
         }
+
+        bool telling;      // an event that the logic itself causes is not told to it again
 
         public void DrainEvents(List<SimEvent> into) { into.AddRange(events); events.Clear(); }
 
@@ -223,7 +287,10 @@ namespace CM.Core
         internal int NodeSlot(int id) { int s = (id & (SlotBits - 1)) - FirstNode; return id > 0 && s >= 0 && s < nodeCount && Nd[s].Id == id ? s : -1; }
 
         bool Alive(int slot) => M[slot].Used && U[slot].Hp > 0;
-        bool CanBeHit(int slot) => Alive(slot) && U[slot].Activity != Activity.Held;
+        bool CanBeHit(int slot) => Alive(slot) && U[slot].Activity != Activity.Held && !U[slot].Below && U[slot].Height <= 0;
+        static bool Worker(UnitKind kind) => Rules.Of(kind).Class == UnitClass.Worker;
+        /// A farm where a worker works. Nobody works in a food cellar: carts bring the food.
+        static bool IsFarm(BuildingKind kind) => Rules.Of(kind).Role == BuildingRole.Farm && kind != BuildingKind.FoodCellar;
 
         // ---------------------------------------------------------------- making and removing
 
@@ -238,6 +305,7 @@ namespace CM.Core
             var u = U[slot];
             u.Id = ++serial * SlotBits + slot; u.Kind = kind; u.Team = team; u.Pos = pos; u.FacingDeg = team == Team.Enemy ? 225 : 45;
             u.Hp = u.MaxHp = hp; u.Activity = Activity.Idle; u.TargetId = 0; u.CarryKind = ResourceKind.None; u.CarryAmount = 0; u.Reborn = false;
+            u.Hidden = u.Below = false; u.Height = 0;
             M[slot] = new UnitMind { Used = true, Post = pos, Goal = pos, GroupGoal = pos };
             units.Add(u);
             Emit(SimEventType.UnitSpawned, u.Id, (int)kind, pos);
@@ -255,17 +323,18 @@ namespace CM.Core
             b.Id = ++serial * SlotBits + FirstBuilding + slot; b.Kind = kind; b.Team = team; b.Pos = pos; b.QuarterTurns = quarterTurns & 3;
             b.MaxHp = hp; b.Hp = progress >= 1 ? hp : hp * 0.1f; b.BuildProgress = progress;
             b.Training = UnitKind.Villager; b.QueueLength = 0; b.TrainProgress = 0;
+            b.Motion = BuildingMotion.Fixed; b.MoveGoal = pos; b.MoveProgress = 0; b.FacingDeg = b.QuarterTurns * 90; b.GateOpen = false;
             float half = Rules.Of(kind).Size / 2 + 2;
             b.Rally = pos + (pos.X + pos.Z > 200 ? new V2(-half, -half) : new V2(half, half));
             BM[slot] = new BuildingMind { Used = true };
             buildings.Add(b);
-            Ground.Put(slot, kind, team, pos, true);
+            PutOnGround(slot, true);
             return b;
         }
 
         void RemoveBuilding(int slot)
         {
-            Ground.Put(slot, B[slot].Kind, B[slot].Team, B[slot].Pos, false);
+            if (Standing(slot)) PutOnGround(slot, false);
             buildings.Remove(B[slot]);
             BM[slot] = default;
         }
@@ -281,50 +350,14 @@ namespace CM.Core
             Player.PopulationCap = Math.Min(Rules.PopLimit, cap);
         }
 
-        // ---------------------------------------------------------------- copy and hash
+        // ---------------------------------------------------------------- copies: Sim.State.cs
 
-        static MatchSetup CopyOf(MatchSetup s) => new MatchSetup { ValleyId = s.ValleyId, Race = s.Race, Gift = s.Gift, Seed = s.Seed, HeroLevel = s.HeroLevel,
+        static MatchSetup CopyOf(MatchSetup s) => new MatchSetup { MissionId = s.MissionId, ValleyId = s.ValleyId, Race = s.Race, Gift = s.Gift, Seed = s.Seed, HeroLevel = s.HeroLevel,
             HeroXp = s.HeroXp, Life = s.Life, WavesWaitForTutorial = s.WavesWaitForTutorial };
 
         static Command CopyOf(Command c) => new Command { Type = c.Type, Units = c.Units == null || c.Units.Length == 0 ? Array.Empty<int>() : (int[])c.Units.Clone(),
             Target = c.Target, Point = c.Point, Direction = c.Direction, Path = c.Path == null || c.Path.Length == 0 ? Array.Empty<V2>() : (V2[])c.Path.Clone(),
             Loop = c.Loop, Unit = c.Unit, Building = c.Building, QuarterTurns = c.QuarterTurns, Count = c.Count };
-
-        public ISim Copy()
-        {
-            var s = new Sim(Ground.Land) { Setup = CopyOf(Setup), Result = Result };
-            for (int i = 0; i < U.Length; i++)
-            {
-                UnitState a = U[i], b = s.U[i];
-                b.Id = a.Id; b.Kind = a.Kind; b.Team = a.Team; b.Pos = a.Pos; b.FacingDeg = a.FacingDeg; b.Hp = a.Hp; b.MaxHp = a.MaxHp;
-                b.Activity = a.Activity; b.TargetId = a.TargetId; b.CarryKind = a.CarryKind; b.CarryAmount = a.CarryAmount; b.Reborn = a.Reborn;
-            }
-            for (int i = 0; i < B.Length; i++)
-            {
-                BuildingState a = B[i], b = s.B[i];
-                b.Id = a.Id; b.Kind = a.Kind; b.Team = a.Team; b.Pos = a.Pos; b.QuarterTurns = a.QuarterTurns; b.Hp = a.Hp; b.MaxHp = a.MaxHp;
-                b.BuildProgress = a.BuildProgress; b.Training = a.Training; b.QueueLength = a.QueueLength; b.TrainProgress = a.TrainProgress; b.Rally = a.Rally;
-            }
-            for (int i = 0; i < nodeCount; i++) { NodeState a = Nd[i], b = s.Nd[i]; b.Id = a.Id; b.Kind = a.Kind; b.Pos = a.Pos; b.Amount = a.Amount; s.nodes.Add(b); }
-            foreach (var u in units) s.units.Add(s.U[u.Id & (SlotBits - 1)]);
-            foreach (var b in buildings) s.buildings.Add(s.B[(b.Id & (SlotBits - 1)) - FirstBuilding]);
-            Array.Copy(M, s.M, M.Length); Array.Copy(BM, s.BM, BM.Length);
-            Array.Copy(paths, s.paths, paths.Length); Array.Copy(queues, s.queues, queues.Length);
-            Array.Copy(shots, s.shots, shots.Length); Array.Copy(stones, s.stones, stones.Length);
-            Array.Copy(nodeAt, s.nodeAt, nodeAt.Length);
-            s.shotCount = shotCount; s.stoneCount = stoneCount; s.nodeCount = nodeCount; s.serial = serial; s.unitCursor = unitCursor; s.buildingCursor = buildingCursor;
-            s.Ground.CopyFrom(Ground);
-            s.tick = tick; s.random = random; s.hallId = hallId; s.totemId = totemId;
-            s.WaveStart = WaveStart; s.NextWave = NextWave; s.ClockShift = ClockShift; s.hornBlown = hornBlown; s.wave4Beaten = wave4Beaten;
-            s.healLeft = healLeft; s.healPos = healPos; s.avatarLeft = avatarLeft;
-            TeamState p = Player, q = s.Player;
-            q.Food = p.Food; q.Wood = p.Wood; q.Gold = p.Gold; q.Population = p.Population; q.PopulationCap = p.PopulationCap; q.Age = p.Age; q.AgeProgress = p.AgeProgress;
-            q.HeroLevel = p.HeroLevel; q.HeroXp = p.HeroXp; q.HeroXpForNext = p.HeroXpForNext;
-            for (int i = 0; i < 3; i++) { q.CooldownLeft[i] = p.CooldownLeft[i]; q.CooldownFull[i] = p.CooldownFull[i]; q.PowerUnlocked[i] = p.PowerUnlocked[i]; }
-            s.events.AddRange(events);
-            foreach (var c in commands) s.commands.Enqueue(CopyOf(c));
-            return s;
-        }
 
         /// What the hero brings back from death: level, XP and open powers. The rest stays as it was at the anchor.
         public void KeepHero(int level, int xp, int life)
@@ -333,51 +366,6 @@ namespace CM.Core
             Setup.HeroLevel = level; Setup.HeroXp = xp; Setup.Life = life;
             Player.HeroLevel = level; Player.HeroXp = xp;
             UpdateHero();
-        }
-
-        public ulong StateHash()
-        {
-            ulong h = 14695981039346656037UL;
-            void I(int v) { h = (h ^ (uint)v) * 1099511628211UL; }
-            void F(float v) { I(BitConverter.SingleToInt32Bits(v)); }
-            void P(V2 v) { F(v.X); F(v.Z); }
-            void T(bool v) { I(v ? 1 : 0); }
-
-            I(tick); I((int)random); I((int)Result); I(serial); I(unitCursor); I(buildingCursor); I(hallId); I(totemId);
-            I(WaveStart); I(NextWave); I(ClockShift); T(hornBlown); T(wave4Beaten); F(healLeft); P(healPos); F(avatarLeft); I(Ground.Version);
-            I((int)Setup.Gift); I(Setup.Life);
-            I(Player.Food); I(Player.Wood); I(Player.Gold); I(Player.Population); I(Player.PopulationCap); I(Player.Age); F(Player.AgeProgress);
-            I(Player.HeroLevel); I(Player.HeroXp);
-            for (int i = 0; i < 3; i++) { F(Player.CooldownLeft[i]); F(Player.CooldownFull[i]); T(Player.PowerUnlocked[i]); }
-            for (int i = 0; i < units.Count; i++)
-            {
-                var u = units[i];
-                int s = u.Id & (SlotBits - 1);
-                ref UnitMind m = ref M[s];
-                I(u.Id); I((int)u.Kind); I((int)u.Team); P(u.Pos); F(u.FacingDeg); F(u.Hp); F(u.MaxHp); I((int)u.Activity); I(u.TargetId);
-                I((int)u.CarryKind); I(u.CarryAmount); T(u.Reborn);
-                I((int)m.Job); I((int)m.SavedJob); I((int)m.Working); I(m.Target); I(m.SavedTarget); I(m.EndTarget); P(m.Goal); P(m.GroupGoal); P(m.Offset); P(m.Post);
-                I(m.PathCount); I(m.PathIndex); I(m.Enemy); I(m.LastHitBy); I(m.LastHitTick);
-                F(m.Cooldown); F(m.Stun); F(m.Landing); F(m.NoLift); F(m.Dying); F(m.Load); F(m.Stuck); P(m.Place); P(m.PushStep); I(m.PushSteps);
-                I(m.Wave); I(m.Stage); I((int)m.Way); P(m.Want); P(m.Next); P(m.NextGoal); I(m.WantCell); I(m.NextLeft);
-                I((m.Loop ? 1 : 0) | (m.FreePop ? 2 : 0) | (m.Delivering ? 4 : 0) | (m.Wants ? 8 : 0) | (m.Hungry ? 16 : 0) | (m.PushWet ? 32 : 0) | (m.WillRise ? 64 : 0)
-                    | (m.Moved ? 128 : 0));
-                for (int k = 0; k < m.PathCount; k++) P(paths[s * Rules.MaxPath + k]);
-            }
-            for (int i = 0; i < buildings.Count; i++)
-            {
-                var b = buildings[i];
-                int s = (b.Id & (SlotBits - 1)) - FirstBuilding;
-                ref BuildingMind m = ref BM[s];
-                I(b.Id); I((int)b.Kind); P(b.Pos); I(b.QuarterTurns); F(b.Hp); F(b.MaxHp); F(b.BuildProgress); P(b.Rally); F(b.TrainProgress);
-                I(m.Queue); I(m.Worker); I(m.RallyNode); F(m.TrainLeft); F(m.ArrowLeft);
-                for (int k = 0; k < m.Queue; k++) I((int)queues[s * Rules.MaxQueue + k]);
-            }
-            for (int i = 0; i < nodeCount; i++) I(Nd[i].Amount);
-            for (int i = 0; i < shotCount; i++) { I(shots[i].Target); I(shots[i].From); F(shots[i].Left); F(shots[i].Damage); }
-            for (int i = 0; i < stoneCount; i++) { F(stones[i].Left); P(stones[i].Pos); }
-            I(commands.Count);
-            return h;
         }
 
         public int CostOf(UnitKind kind, ResourceKind resource) => Rules.CostOf(kind, resource);

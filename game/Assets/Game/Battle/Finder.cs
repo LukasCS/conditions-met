@@ -26,15 +26,16 @@ namespace CM.Battle
         static float Angle(Ray ray, Vector3 p) => Vector3.Angle(ray.direction, p - ray.origin);
 
         /// The hand of a mouse or a script has no real place, so only its ray counts.
-        static bool HasPlace(IHand hand) => hand.Source == HandSourceKind.TrackedHand || hand.Source == HandSourceKind.Controller;
+        internal static bool HasPlace(IHand hand) => hand.Source == HandSourceKind.TrackedHand || hand.Source == HandSourceKind.Controller;
 
         public Item FindItem(IHand hand)
         {
             Item best = null; float most = float.MaxValue;
             Ray ray = hand.Aim;
-            for (int i = 0; i < field.Items.Count; i++)
+            List<Item> items = field.Items;
+            for (int i = 0; i < items.Count; i++)
             {
-                Item it = field.Items[i];
+                Item it = items[i];
                 if (!it.Active) continue;
                 float near = Vector3.Distance(hand.PinchPoint, it.At);
                 if (near < it.Radius * 1.3f) near *= 0.01f;             // touched: wins against everything on the ray
@@ -59,7 +60,7 @@ namespace CM.Battle
             for (int i = 0; i < all.Count; i++)
             {
                 UnitView v = all[i];
-                if (!v.Alive || v.Held || (v.Team == Team.Player) != own) continue;
+                if (!v.There || (v.Team == Team.Player) != own) continue;
                 Vector3 p = hand.PinchPoint;
                 Vector3 on = v.Shown; on.y = Mathf.Clamp(p.y, v.Shown.y, v.Top.y);
                 float d = Vector3.Distance(p, on);
@@ -75,7 +76,7 @@ namespace CM.Battle
             for (int i = 0; i < all.Count; i++)
             {
                 UnitView v = all[i];
-                if (!v.Alive || v.Held || (v.Team == Team.Player) != own) continue;
+                if (!v.There || (v.Team == Team.Player) != own) continue;
                 Vector3 c = v.Centre;
                 if ((c - ray.origin).magnitude > farthest) continue;
                 // A big or near thing is hit on its whole body, not only at 3 degrees round its middle.
@@ -86,13 +87,14 @@ namespace CM.Battle
             return best;
         }
 
-        NodeState NodeNear(V2 p, float metres)
+        /// The nearest tree, bush or rock of the simulation that is not used up.
+        public NodeState NodeNear(V2 p, float metres, ResourceKind only = ResourceKind.None)
         {
             NodeState best = null; float most = metres;
             IReadOnlyList<NodeState> nodes = field.Sim.Nodes;
             for (int i = 0; i < nodes.Count; i++)
             {
-                if (nodes[i].Amount <= 0) continue;
+                if (nodes[i].Amount <= 0 || only != ResourceKind.None && nodes[i].Kind != only) continue;
                 float d = (nodes[i].Pos - p).Length;
                 if (d < most) { most = d; best = nodes[i]; }
             }

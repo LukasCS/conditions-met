@@ -7,6 +7,7 @@ using CM.Battle;
 using CM.Contracts;
 using CM.Core;
 using CM.Player;
+using CM.Save;
 using CM.Story;
 using CM.World;
 using UnityEngine;
@@ -23,11 +24,15 @@ namespace CM.App
         GiftKind shownGift;
         SettingsFile settings;
         PlayerRig rig;
-        bool paused, goesOnAnyway, valleyFromStory;
+        bool paused, goesOnAnyway;
+        float opening;                           // the eyes open again after the dark of the title
+        bool ModelsReady => !(Services.Art is IArtReady art) || art.Ready;
 
         public Services Services { get; private set; }
         public AppOptions Options { get; private set; }
         public BattleStage Battle { get; private set; }
+        /// Campaigns, progress and saving.
+        public CampaignFlow Flow { get; private set; }
         /// The dark between two lives, or null.
         public ReturnScene Returning { get; private set; }
         public ScriptRunner Script { get; private set; }
@@ -62,10 +67,13 @@ namespace CM.App
                 if (s.Id == StageIds.End) stages.Add(Battle);
                 stages.Add(s);
             }
+            stages.AddRange(StoryStages.CreateLater());
+            Services.Flow = Flow = new CampaignFlow(this, new SaveStore(Options.SaveFile), Options.SaveFile != "");
             if (Options.Dev) gameObject.AddComponent<DevKeys>().App = this;
             else if (Options.Mode == HandMode.Flat && !Application.isBatchMode) gameObject.AddComponent<DevKeys>().OnlyLook(this);
 
-            int first = stages.FindIndex(s => s.Id == Options.Start);
+            string begin = Options.Start != "" ? Options.Start : Flow.FirstScene();
+            int first = stages.FindIndex(s => s.Id == begin);
             EnterStage(Mathf.Max(0, first));
             if (Options.Mode == HandMode.Script) Script = new ScriptRunner(this);
             if (Options.Script != "") StartCoroutine(Script.RunFile(Options.Script));
@@ -90,13 +98,18 @@ namespace CM.App
             EnterStage(to);
         }
 
-        public void Next() { LeaveStage(); EnterStage(index + 1); }
+        /// The scene that follows (CampaignFlow.After).
+        public void Next()
+        {
+            LeaveStage();
+            string next = Flow.After(StageId);
+            EnterStage(next == null ? stages.Count : stages.FindIndex(s => s.Id == next));
+        }
 
         void LeaveStage()
         {
             if (index < 0 || index >= stages.Count) return;
             stages[index].Exit();
-            if (StageId == StageIds.AboveTheWorld) valleyFromStory = true;
             if (stages[index] == Battle)
             {
                 MissionNumbers n = MissionNumbers.From(Battle.Sim, Services.Run);
@@ -110,18 +123,29 @@ namespace CM.App
         {
             index = to;
             if (Ended) { End(); return; }
-            // The people of the battle stay for S13 only when the shrine of the story stands there too.
-            if (stages[to] != Battle && !(StageId == StageIds.End && valleyFromStory)) Battle.Clear();
-            if (stages[to] != Battle && StageId != StageIds.End) valleyFromStory = false;
+            // The people of the war stay for the scene of its victory: S13 needs the shrine of the story there too.
+            bool victory = StageId == StoryStages.Won || StageId == StageIds.End && StoryStages.ShrineStands;
+            if (stages[to] != Battle && !victory) Battle.Clear();
+            if (stages[to] != Battle && !victory && StageId != StageIds.End) StoryStages.NotInBattle();
             visited.Add(StageId);
             Debug.Log("CM STAGE " + StageId);
+            Flow.Entering(StageId);
+            opening = 0;
+            if (stages[to] == Battle)
+            {
+                BattleSnapshot resume = Services.Run.Resume;
+                StoryStages.BeforeBattle(Services, resume != null ? resume.Now.Setup.ValleyId : MissionBook.Of(Services.Run.MissionId).ValleyId, resume != null);
+                if (resume != null) { Services.Rig.SetDarkness(1); opening = OpenSeconds; }
+            }
             stages[index].Enter(Services);
         }
+        const float OpenSeconds = 0.8f;
 
-        /// He touched "Rest": it is dark, everything is put away, and the program closes.
+        /// He leaves the game: it is dark, everything is put away, and the program closes.
         void End()
         {
-            Debug.Log("CM STORY ENDED");
+            Debug.Log("CM GAME ENDED");
+            Flow.Quit();
             Battle.Clear();
             StoryStages.Clear(Services);
             Services.World.Hide();
@@ -152,12 +176,17 @@ namespace CM.App
             settings.Tick(Services.Settings, Time.unscaledDeltaTime);
             FitShadows();
             if (Services.Run.Gift != shownGift) ShowHands();
+            if (Flow.DoWish()) return;
             if (Returning != null) { GoBack(); return; }
+            // Going on at once after the start of the program: it stays dark until the models are built, so that the first pictures of the war are not slow.
+            if (opening > 0 && !ModelsReady) { Services.Rig.SetDarkness(1); return; }
+            if (opening > 0) { opening = Mathf.Max(0, opening - Time.deltaTime); Services.Rig.SetDarkness(opening / OpenSeconds); }
 
             watch.Restart();
             stages[index].Tick(Time.deltaTime);
             StageMilliseconds = (float)watch.Elapsed.TotalMilliseconds;
             if (stages[index] == Battle && Battle.LifeEnded) { Fall(); return; }
+            Flow.WarGoesOn(Time.unscaledDeltaTime);
             if (stages[index].Done) Next();
         }
 
@@ -173,13 +202,15 @@ namespace CM.App
             Time.timeScale = paused ? 0 : 1;
             AudioListener.pause = paused;
             Battle.Paused = paused;
+            if (paused) Flow.SaveSoon();
         }
 
         /// The Hall has fallen, or he asked for it at the shrine: the dark, the sound, "conditions met", and the earlier moments.
         void Fall()
         {
-            V2 hall = ValleyData.MapOf(Battle.Sim.Setup.ValleyId).Data.Hall;
+            V2 hall = Battle.Sim.Heart;
             Debug.Log("CM STAGE " + StageIds.Return + " after life " + Services.Run.Life);
+            Flow.Fell();
             Returning = new ReturnScene(Battle.Anchors.Count, Services.Run.Life)
             {
                 Pictures = Battle.AnchorPictures, Moments = Battle.Anchors, Hall = Services.World.ToWorld(hall) + Vector3.up * 4
@@ -197,7 +228,14 @@ namespace CM.App
             Debug.Log("CM LIFE " + Services.Run.Life);
         }
 
-        void OnApplicationQuit() { if (Services != null) settings.Save(Services.Settings); }
+        public void KeepSettings() => settings.Save(Services.Settings);
+
+        void OnApplicationQuit()
+        {
+            if (Services == null) return;
+            settings.Save(Services.Settings);
+            if (!Ended) Flow?.Quit();
+        }
 
         void OnDestroy() { if (Services?.Rig != null) FitShadows(true); if (paused) { Time.timeScale = 1; AudioListener.pause = false; } }
 

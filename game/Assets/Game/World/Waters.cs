@@ -7,47 +7,46 @@ namespace CM.World
 {
     internal static class Waters
     {
-        const float Shown = 6.4f;       // from the middle of the river to the line where the water meets the bank
+        // The water reaches this far beyond the deep part. Its depth is known at every corner, so the shader makes the shore line itself.
+        const float Bank = 4.2f;
 
         public static void Build(LandShape land, Store store)
         {
-            if (!land.HasRiver) return;
+            if (!land.HasRiver && !land.HasLake) return;
+            var look = land.Climate; var material = store.Material("CM/River");
+            material.SetColor("_Deep", look.Deep); material.SetColor("_Shallow", look.Shallow); material.SetFloat("_Ice", look.Ice);
             var parent = store.Group("Water");
-            River(land, store, parent);
-            Lake(land, store, parent);
-            Bridge(land, store);
-            Fords(land, store);
+            if (land.HasRiver) { River(land, store, parent, material); Bridge(land, store); Fords(land, store); }
+            Lake(land, store, parent, material);
         }
 
-        static void River(LandShape land, Store store, Transform parent)
+        static MeshBuilder Water() => new MeshBuilder { Rich = true, Precise = true };
+
+        static void River(LandShape land, Store store, Transform parent, Material material)
         {
-            var material = store.Material(ShaderNames.Water, " river");
-            material.SetColor("_Color", new Color(0.16f, 0.42f, 0.55f)); material.SetColor("_FoamColor", new Color(0.86f, 0.96f, 1f)); material.SetFloat("_FlowSpeed", 1.4f);
-            float[] across = { -1.6f, -1, -0.6f, 0, 0.6f, 1, 1.6f };
-            const float step = 3;
-            // pieces of about 120 m, so that only the visible part is drawn
-            float end = 0;
+            const float step = 2.5f; const int columns = 14;
+            float shown = land.RiverHalfWidth + Bank, end = 0;
             while (end < land.RiverLength && !Mouth(land, end)) end += 2;
-            for (float from = 0; from < end; from += 120)
+            // pieces of about 220 m, so that only the visible part is drawn
+            for (float from = 0; from < end; from += 220)
             {
-                var m = new MeshBuilder();
+                var m = Water();
                 int rows = 0;
-                float to = Mathf.Min(from + 120, end);
+                float to = Mathf.Min(from + 220, end);
                 for (float s = from; ; s = Mathf.Min(s + step, to))
                 {
                     Vector2 p = land.RiverPoint(s), d = land.Direction(s, 7), side = new Vector2(d.y, -d.x);
-                    foreach (float a in across)
+                    for (int k = 0; k <= columns; k++)
                     {
-                        Vector2 q = p + side * (a * Shown);
-                        float u = Mathf.Clamp01(0.5f + 0.5f * a);
-                        if (Mathf.Abs(a) >= 1)      // no foam where the bank has ended and the lake begins
-                            u = Mathf.Lerp(u, 0.5f + 0.2f * Mathf.Sign(a), Mathf.Clamp01((LandShape.WaterLevel - land.Height(q.x, q.y) - 0.2f) * 2));
-                        m.Corner(new Vector3(q.x, LandShape.WaterLevel, q.y), Vector3.up, Color.white, new Vector2(u, s));
+                        float a = k / (float)columns * 2 - 1; a = Mathf.Sign(a) * Mathf.Pow(Mathf.Abs(a), 0.8f); Vector2 q = p + side * (a * shown);
+                        float ford = land.FordAmount(q.x, q.y);
+                        m.Pen = new Vector4(a * shown, s, 0, 0); m.More = new Vector4(LandShape.WaterLevel - land.Height(q.x, q.y), Mathf.Lerp(1.3f, 0.5f, a * a) * (1 + 0.5f * ford), ford, 0);
+                        m.Corner(new Vector3(q.x, LandShape.WaterLevel, q.y), Vector3.up, Color.white);
                     }
                     if (rows++ > 0)
-                        for (int k = 0; k < across.Length - 1; k++)
+                        for (int k = 0; k < columns; k++)
                         {
-                            int b = (rows - 2) * across.Length + k, c = b + across.Length;
+                            int b = (rows - 2) * (columns + 1) + k, c = b + columns + 1;
                             m.Triangle(b, b + 1, c); m.Triangle(b + 1, c + 1, c);
                         }
                     if (s >= to) break;
@@ -60,18 +59,17 @@ namespace CM.World
         // The river ends where the lake is wider than the river.
         static bool Mouth(LandShape land, float s)
         {
-            Vector2 p = land.RiverPoint(s), d = land.Direction(s, 7), side = new Vector2(d.y, -d.x) * (Shown + 4);
+            float reach = land.RiverHalfWidth + Bank + 1;
+            Vector2 p = land.RiverPoint(s), d = land.Direction(s, 7), side = new Vector2(d.y, -d.x) * reach;
             return land.Height(p.x + side.x, p.y + side.y) < LandShape.WaterLevel - 0.3f && land.Height(p.x - side.x, p.y - side.y) < LandShape.WaterLevel - 0.3f;
         }
 
-        static void Lake(LandShape land, Store store, Transform parent)
+        static void Lake(LandShape land, Store store, Transform parent, Material material)
         {
             if (!land.HasLake) return;
-            var material = store.Material(ShaderNames.Water, " lake");
-            material.SetColor("_Color", new Color(0.16f, 0.42f, 0.55f)); material.SetColor("_FoamColor", new Color(0.86f, 0.96f, 1f)); material.SetFloat("_FlowSpeed", 0.3f);
-            // A net of 5 m squares wherever there is water below. uv.x is 0 at the shore, where the shader paints foam.
-            const float cell = 5;
-            var m = new MeshBuilder();
+            // A net of squares wherever there is water below.
+            float cell = land.Lake.R > 60 ? 4 : 2;
+            var m = Water();
             int n = Mathf.CeilToInt((land.Lake.R + 34) * 2 / cell);
             float x0 = land.Lake.X - n * cell / 2, z0 = land.Lake.Z - n * cell / 2;
             var deep = new float[(n + 1) * (n + 1)];
@@ -82,17 +80,17 @@ namespace CM.World
                 {
                     int a = z * (n + 1) + x, b = a + 1, c = a + n + 1, d = c + 1;
                     if (deep[a] <= 0 && deep[b] <= 0 && deep[c] <= 0 && deep[d] <= 0) continue;
-                    if (LandShape.Outside(x0 + x * cell, z0 + z * cell) < 12) continue;         // there it is the river
+                    if (land.HasRiver && LandShape.Outside(x0 + x * cell, z0 + z * cell) < 12 && land.LakeDistance(x0 + x * cell, z0 + z * cell) > 0) continue;         // there it is the river
                     m.Triangle(Corner(a), Corner(c), Corner(b)); m.Triangle(Corner(b), Corner(c), Corner(d));
                 }
-            store.Show(m.ToMesh("Lake"), material, parent, false);
+            if (m.Triangles.Count > 0) store.Show(m.ToMesh("Lake"), material, parent, false);
 
             int Corner(int i)
             {
                 if (index[i] > 0) return index[i] - 1;
                 float x = x0 + i % (n + 1) * cell, z = z0 + i / (n + 1) * cell;
-                float across = 0.22f + 0.56f * Mathf.PingPong(x + 0.4f * z, 40) / 40;
-                int made = m.Corner(new Vector3(x, LandShape.WaterLevel - 0.03f, z), Vector3.up, Color.white, new Vector2(across * Mathf.Clamp01(deep[i] / 1.1f), z * 0.8f - 0.3f * x));
+                m.Pen = new Vector4(x, z, 0, 0); m.More = new Vector4(deep[i], 0.14f, 0, 0);
+                int made = m.Corner(new Vector3(x, LandShape.WaterLevel - 0.03f, z), Vector3.up, Color.white);
                 index[i] = made + 1;
                 return made;
             }
@@ -106,14 +104,13 @@ namespace CM.World
                 if (Vector3.Cross(m.Points[b] - m.Points[a], m.Points[c] - m.Points[a]).y < 0) { m.Triangles[i + 1] = c; m.Triangles[i + 2] = b; }
             }
         }
-
         static readonly Color Stone = MeshBuilder.Hex(0xA79E92), StoneDark = MeshBuilder.Hex(0x746D70), StoneLight = MeshBuilder.Hex(0xC4B8A4);
 
         // An old stone bridge with two arches. The road runs over it, the river under it.
         static void Bridge(LandShape land, Store store)
         {
             if (!land.Bridge(out Vector2 at, out Vector2 across, out Vector2 along)) return;
-            var m = new MeshBuilder();
+            var m = MeshBuilder.Stone(Paint.Pebbles, 3.2f);
             const float length = LandShape.BridgeHalfLength, half = LandShape.BridgeHalfWidth, wall = 0.45f;
             Vector3 U = new Vector3(across.x, 0, across.y), V = new Vector3(along.x, 0, along.y), O = new Vector3(at.x, 0, at.y);
             Vector3 P(float u, float v, float y) => O + U * u + V * v + Vector3.up * y;
@@ -158,7 +155,7 @@ namespace CM.World
                 Side(m, a, b, c, d, Vector3.down, StoneDark, StoneDark);
             }
             m.Block(P(0, 0, -2.4f), U * 0.8f, V * (half + 1.1f), 2.2f, StoneDark, Stone);
-            store.Show(m.ToMesh("Bridge"), store.Material(ShaderNames.Painted), store.Group("Crossings"), true);
+            store.Show(m.ToMesh("Bridge"), Stones(land, store), store.Group("Crossings"), true);
 
             float Arch(float u, float deck)
             {
@@ -179,9 +176,10 @@ namespace CM.World
         // Flat stones in the shallow water and two pairs of posts with red cloth, so that a ford is seen from high above.
         static void Fords(LandShape land, Store store)
         {
-            var m = new MeshBuilder();
+            if (land.FirstFord >= land.Data.Crossings.Length) return;
+            var m = MeshBuilder.Stone(Paint.Pebbles, 3.2f);
             Color wood = MeshBuilder.Hex(0x7A4A2B), cloth = MeshBuilder.Hex(0xC8402F);
-            for (int f = 1; f < land.Data.Crossings.Length; f++)
+            for (int f = land.FirstFord; f < land.Data.Crossings.Length; f++)
             {
                 Circle ford = land.Data.Crossings[f];
                 land.RiverDistance(ford.X, ford.Z, out float s);
@@ -193,7 +191,7 @@ namespace CM.World
                     Vector2 p = new Vector2(ford.X, ford.Z) + over * u + along * v;
                     float size = Mathf.Lerp(0.3f, 0.85f, Noise.Pick(i, f + 17));
                     Color c = Color.Lerp(StoneDark, StoneLight, Noise.Pick(i, f + 23));
-                    m.Lump(new Vector3(p.x, land.Height(p.x, p.y) + 0.06f, p.y), new Vector3(size, 0.24f + size * 0.2f, size * 0.85f), MeshBuilder.Times(c, 0.6f), c, false, 0.18f, i * 7 + f);
+                    m.Boulder(new Vector3(p.x, land.Height(p.x, p.y) + 0.06f, p.y), new Vector3(size, 0.24f + size * 0.2f, size * 0.85f), Quaternion.Euler(0, i * 40, 0), c, false, 0.18f, i * 7 + f);
                 }
                 foreach (int a in new[] { -1, 1 })
                     foreach (int b in new[] { -1, 1 })
@@ -207,41 +205,11 @@ namespace CM.World
                         m.Face(top - Vector3.up * 0.95f, top + out1 - Vector3.up * 0.75f, top + out1 * 0.98f - Vector3.up * 0.35f, top, cloth, cloth);
                     }
             }
-            store.Show(m.ToMesh("Fords"), store.Material(ShaderNames.Painted), store.Group("Fords"), true);
-            Shallows(land, store);
+            store.Show(m.ToMesh("Fords"), Stones(land, store), store.Group("Fords"), true);
         }
 
-        // Light water over the sand of a ford, with foam where the river gets deep again: here one can walk.
-        static void Shallows(LandShape land, Store store)
-        {
-            var material = store.Material(ShaderNames.Water, " ford");
-            material.SetColor("_Color", new Color(0.36f, 0.58f, 0.57f)); material.SetColor("_FoamColor", new Color(0.86f, 0.96f, 1f)); material.SetFloat("_FlowSpeed", 1.8f);
-            var m = new MeshBuilder();
-            const int rows = 16, columns = 12;
-            const float reach = 7.5f;
-            for (int f = 1; f < land.Data.Crossings.Length; f++)
-            {
-                Circle ford = land.Data.Crossings[f];
-                land.RiverDistance(ford.X, ford.Z, out float s);
-                int first = m.Points.Count;
-                for (int r = 0; r <= rows; r++)
-                    for (int k = 0; k <= columns; k++)
-                    {
-                        float a = Mathf.Lerp(-1.25f, 1.25f, k / (float)columns), v = Mathf.Lerp(-1, 1, r / (float)rows);
-                        float at = s + v * reach * Mathf.Lerp(0.7f, 1.2f, Noise.At(a * 6.4f + 50 * Mathf.Sign(v), f * 30, 2.6f, 77));
-                        Vector2 d = land.Direction(at, 7), q = land.RiverPoint(at) + new Vector2(d.y, -d.x) * (a * Shown);
-                        float bank = Mathf.Clamp(Mathf.Min(1 - Mathf.Abs(a), (1 - Mathf.Abs(v)) * 2.4f), 0, 0.42f);
-                        m.Corner(new Vector3(q.x, LandShape.WaterLevel + 0.03f, q.y), Vector3.up, Color.white, new Vector2(bank * 0.5f, at));
-                    }
-                for (int r = 0; r < rows; r++)
-                    for (int k = 0; k < columns; k++)
-                    {
-                        int b = first + r * (columns + 1) + k, c = b + columns + 1;
-                        m.Triangle(b, b + 1, c); m.Triangle(b + 1, c + 1, c);
-                    }
-            }
-            Upwards(m);
-            store.Show(m.ToMesh("Shallows"), material, store.Group("Shallows"), false);
-        }
+        // The same material as the rocks. The stones of a bridge carry snow like the land.
+        static Material Stones(LandShape land, Store store) { var m = store.Material("CM/Stone"); m.SetFloat("_Frost", land.Climate.Frost); return m; }
+
     }
 }

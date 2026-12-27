@@ -43,7 +43,7 @@ namespace CM.Audio
 
         public static CaptionStyle StyleOf(string lineId) =>
             lineId.StartsWith("thought.") ? CaptionStyle.Thought :
-            lineId.StartsWith("g.") || lineId.StartsWith("goddess.") ? CaptionStyle.Goddess : CaptionStyle.Plain;
+            lineId.StartsWith("g.") || lineId.StartsWith("goddess.") || lineId.StartsWith("c.") ? CaptionStyle.Goddess : CaptionStyle.Plain;
 
         public void Show(string words, float seconds) => Show(words, seconds, CaptionStyle.Plain);
 
@@ -75,6 +75,9 @@ namespace CM.Audio
             if (box != null) box.SetActive(false);
             stopVoice?.Invoke();
         }
+
+        /// Takes the text away and lets the voice go on: the player reads no captions.
+        internal void Hide() { if (box != null) box.SetActive(false); }
 
         internal void Tick(float deltaTime)
         {

@@ -1,7 +1,7 @@
 // Moves the body parts of a unit. Built by Units.cs, driven by SetUnitAnimation (one number for each renderer, no Animator).
 //   number: bits 0-7 phase, 8-11 activity (CM.Core.Activity), 12-13 team, 14-17 flash of a hit, 18-23 variant (hair, skin, size)
 //   jointA: xyz joint of the parent (shoulder, hip), w height of the hips.  jointB: xyz own joint, w = part + 32 x style
-//   styles: 0 work tool, 1 sword, 2 spear, 3 bow, 4 sling, 5 heavy two-hand weapon; + 8 = sits on an animal
+//   styles: 0 work tool, 1 sword, 2 spear, 3 bow, 4 sling, 5 heavy two-hand weapon, 6 machine; + 8 = sits on an animal or stands on wheels
 #ifndef CM_UNIT_POSE
 #define CM_UNIT_POSE
 
@@ -24,6 +24,9 @@
 #define PART_BUNDLE 21    // only seen while something is carried
 #define PART_CAPE 22
 #define PART_TAIL 23
+#define PART_WHEEL 24      // turns while the unit moves
+#define PART_THROW 25      // arm of a throwing machine
+#define PART_RAM 26        // log that swings along Z
 
 // Turns: X = the top goes to the front, Y = to the right (seen from above clockwise), Z = to the left side of the body.
 void CMTurnX(inout float3 p, inout float3 n, float3 o, float a)
@@ -200,6 +203,9 @@ void CMPose(inout float3 p, inout float3 n, inout float4 colour, out float flash
         float down = saturate((own.y - p.y) / max(hip, 0.01));
         CMTurnX(p, n, own, (0.12 + sway * 1.6 + 0.10 * sin(alive * 1.9 + down * 4)) * down);
     }
+    else if (part == PART_WHEEL) { if (activity == 1 || activity == 3 || activity == 6) CMTurnX(p, n, own, phase * TAU); }
+    else if (part == PART_THROW) { if (activity == 5) CMTurnX(p, n, own, 2.15 * CMS(0.36, 0.52, phase) * (1 - CMS(0.62, 0.98, phase)) - 0.10 * CMS(0.05, 0.3, phase) * (1 - CMS(0.36, 0.44, phase))); }
+    else if (part == PART_RAM) { if (activity == 5) p.z += hip * (0.95 * CMS(0.40, 0.50, phase) * (1 - CMS(0.56, 0.85, phase)) - 0.80 * CMS(0.05, 0.36, phase) * (1 - CMS(0.40, 0.50, phase))); }
     else if (part >= PART_ANIMAL && part <= PART_TAIL)
     {
         if (part >= PART_PAW && part < PART_NECK)
@@ -216,11 +222,11 @@ void CMPose(inout float3 p, inout float3 n, inout float4 colour, out float flash
 
     // ---- the whole body ----
     float3 hips = float3(0, hip, 0);
-    bool onLegs = part >= PART_LEG_L && part <= PART_SHIN_R, animal = part >= PART_ANIMAL && part <= PART_TAIL && part != PART_BUNDLE && part != PART_CAPE;
+    bool onLegs = part >= PART_LEG_L && part <= PART_SHIN_R, animal = part >= PART_ANIMAL && part <= PART_RAM && part != PART_BUNDLE && part != PART_CAPE;
     if (!onLegs && !animal) { CMTurnZ(p, n, hips, bodyZ); CMTurnX(p, n, hips, bodyX * (rides ? 0.6 : 1)); CMTurnY(p, n, hips, bodyY); }
     if (rides)
     {
-        float run = activity == 1 || activity == 3 ? 1 : 0, rear = activity == 5 ? CMS(0.1, 0.35, phase) * (1 - CMS(0.42, 0.55, phase)) : 0;
+        float run = (activity == 1 || activity == 3 ? 1 : 0) * (style == 6 ? 0.22 : 1), rear = activity == 5 ? CMS(0.1, 0.35, phase) * (1 - CMS(0.42, 0.55, phase)) * (style == 6 ? 0.15 : 1) : 0;
         CMTurnX(p, n, float3(0, hip * 0.7, -hip * 0.45), 0.09 * run * sin(phase * TAU + 0.8) - 0.16 * rear);
         up = run * 0.07 * hip * sin(phase * TAU) + 0.004 * s;
         if (!animal) up += run * 0.03 * hip * sin(phase * TAU - 1.0);

@@ -11,7 +11,7 @@ namespace CM.Tests
         /// All services filled. Call Object.DestroyImmediate(((FakeRig)s.Rig).Root.gameObject) at the end of the test.
         public static Services Make() => new Services
         {
-            Hands = new FakeHands(), Rig = new FakeRig(), World = new FakeWorld(), Art = new FakeArt(), Audio = new FakeAudio(), Captions = new FakeCaptions()
+            Hands = new FakeHands(), Rig = new FakeRig(), World = new FakeWorld(), Art = new FakeArt(), Audio = new FakeAudio(), Captions = new FakeCaptions(), Flow = new FakeFlow()
         };
     }
 
@@ -39,7 +39,7 @@ namespace CM.Tests
     }
 
     /// Values stay until the test changes them. Nothing is reset after a frame.
-    public sealed class FakeHands : IHands, IHandGestures
+    public sealed class FakeHands : IHands, IHandGestures, IPeopleHands
     {
         public readonly FakeHand LeftHand = new FakeHand(Side.Left), RightHand = new FakeHand(Side.Right);
         public IHand Left => LeftHand;
@@ -59,6 +59,15 @@ namespace CM.Tests
         public bool MeteorStruck(Side side, out Vector3 point) { point = Meteor ?? default; return side == GestureSide && Meteor.HasValue; }
         public bool HealHeld(Side side) => side == GestureSide && Heal;
         public bool SweepHeld(Side side) => side == GestureSide && Sweep;
+
+        public Vector3? Stamp, Finger, Pull, Throw, Seed, Banner;
+        bool Point(Side side, Vector3? value, out Vector3 point) { point = value ?? default; return side == GestureSide && value.HasValue; }
+        public bool StampDown(Side side, out Vector3 point) => Point(side, Stamp, out point);
+        public bool FingerDraws(Side side, out Vector3 point) => Point(side, Finger, out point);
+        public bool PulledUp(Side side, out Vector3 point) => Point(side, Pull, out point);
+        public bool Threw(Side side, out Vector3 velocity) => Point(side, Throw, out velocity);
+        public bool SeedFalls(Side side, out Vector3 point) => Point(side, Seed, out point);
+        public bool BannerHeld(Side side, out Vector3 point) => Point(side, Banner, out point);
     }
 
     public sealed class FakeRig : IPlayerRig
@@ -101,7 +110,7 @@ namespace CM.Tests
     }
 
     /// Uses the heights of the shown map and draws nothing.
-    public sealed class FakeWorld : IValleyWorld, IValleyMood
+    public sealed class FakeWorld : IValleyWorld, IValleyMood, IValleyWeather
     {
         public string Shown = "";
         public IValleyMap Map;
@@ -133,12 +142,16 @@ namespace CM.Tests
         public void SetFading(float amount01) { Fading = amount01; }
         public void StartColourWave(Vector3 from) { ColourWaves++; }
         public void Gust(Vector3 origin, Vector3 direction, float radius) { Gusts++; }
+        public WeatherKind Weather; public float WeatherAmount, Day;
+        public void SetWeather(WeatherKind kind, float amount01) { Weather = kind; WeatherAmount = amount01; }
+        public void SetDay(float hour) { Day = hour; }
     }
 
     /// Every model is a cube with the id as its name. Hands get their 26 joint objects.
     public sealed class FakeArt : IArt
     {
         public readonly List<string> Created = new List<string>();
+        public readonly Dictionary<GameObject, float> Flash = new Dictionary<GameObject, float>();      // the last flash of a hit of each model
         public IReadOnlyList<string> AllIds => ArtIds.All;
 
         public GameObject Create(string id, Transform parent)
@@ -152,18 +165,46 @@ namespace CM.Tests
             return go;
         }
 
-        public void SetUnitAnimation(GameObject unit, Activity activity, float phase01, Team team, float hitFlash01) { }
+        public void SetUnitAnimation(GameObject unit, Activity activity, float phase01, Team team, float hitFlash01) { Flash[unit] = hitFlash01; }
     }
 
     /// Speaking stays false, so a test does not wait. Say returns the time that DESIGN.md 12.4 gives for a line without a voice file.
-    public sealed class FakeAudio : IGameAudio
+    public sealed class FakeAudio : IGameAudio, IGameMusic
     {
         public readonly List<string> Played = new List<string>(), Said = new List<string>();
         public readonly Dictionary<string, float> Loops = new Dictionary<string, float>();
         public bool Speaking { get; set; }
         public void Play(string id, Vector3 position, float volume = 1f) { Played.Add(id); }
         public void SetLoop(string id, bool on, float volume = 1f) { if (on) Loops[id] = volume; else Loops.Remove(id); }
-        public float Say(string lineId) { Said.Add(lineId); return 0.06f * StoryText.Get(lineId).Length + 1.2f; }
+        public float Say(string lineId) { Said.Add(lineId); return 0.06f * GameText.Get(lineId).Length + 1.2f; }
+        public string Music = ""; public float War;
+        public void SetMusic(string theme, float war01) { Music = theme; War = war01; }
+        public void StopMusic() { Music = ""; }
+    }
+
+    /// Keeps a save in memory. The real one is CM.Save.SaveStore; a test gives it a file of its own, never the one of the player.
+    public sealed class FakeSaveStore : ISaveStore
+    {
+        public SaveGame Kept; public SaveState State = SaveState.Good; public bool Full;
+        public bool Write(SaveGame save) { if (Full) return false; Kept = save; State = SaveState.Good; return true; }
+        public SaveGame Read(out SaveState state) { state = Kept == null ? SaveState.None : State; return state == SaveState.Damaged ? null : Kept; }
+        public bool Exists => Kept != null;
+        public void Delete() { Kept = null; }
+    }
+
+    /// Remembers what was asked for and does nothing.
+    public sealed class FakeFlow : IGameFlow
+    {
+        public readonly List<string> Calls = new List<string>();
+        public CampaignProgress Progress { get; } = new CampaignProgress();
+        public bool CanSave { get; set; } = true;
+        public bool CanContinue { get; set; }
+        public bool Save() { Calls.Add("save"); return CanSave; }
+        public void Leave() { Calls.Add("leave"); }
+        public void Restart() { Calls.Add("restart"); }
+        public void Play(string missionId) { Calls.Add("play " + missionId); }
+        public void Continue() { Calls.Add("continue"); }
+        public void SettingsChanged() { Calls.Add("settings"); }
     }
 
     public sealed class FakeCaptions : ICaptions

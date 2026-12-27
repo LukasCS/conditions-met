@@ -5,10 +5,9 @@ using static CM.Art.Num;
 
 namespace CM.Art
 {
-    internal static class Buildings
+    internal static partial class Buildings
     {
         internal static Kit New(float grain = 0.8f) => new Kit { Grain = grain };
-        internal static Model Done(string id, Kit k, float shade = 1) { k.Darken(shade, true, 44, 0.40f); return new Model(id, k); }
         static float R(int a, int b = 0, int c = 0) => Hash(a, b, c);
         internal static readonly Color WindowLight = P.Hex(0xFFC25E), Stone = P.Hex(0xA39A8C), StoneDark = P.Hex(0x7B7470);
 
@@ -31,7 +30,7 @@ namespace CM.Art
         /// Thick layers of straw with a ragged lower edge. Lies in X and Z like a Shingle, lower edge at z = 0.
         internal static void Straw(Kit k, float width, float slope, int layers, int seed, Color main)
         {
-            int cols = Mathf.Clamp((int)(width / 0.55f), 6, 16);
+            int cols = Mathf.Clamp((int)(width / 0.34f), 8, 30);
             // Profile of one layer: under the edge, the edge, half way up.
             var z = new float[layers * 3 + 1]; var h = new float[z.Length]; var edge = new int[z.Length];
             for (int r = 0; r < layers; r++)
@@ -42,6 +41,8 @@ namespace CM.Art
                 z[r * 3 + 2] = (r + 0.55f) * l; h[r * 3 + 2] = 0.34f; edge[r * 3 + 2] = 0;
             }
             z[z.Length - 1] = slope; h[h.Length - 1] = 0.24f;
+            for (int i = 0; i < cols * 2; i++) { float x = (R(i, seed, 11) - 0.5f) * width * 0.97f; int r = i % layers; k.Use(P.Mix(main, i % 3 == 0 ? P.ThatchDark : P.Hex(0xE6C67A), 0.5f * R(i, seed, 12))); using (k.At(V(x, 0.20f, r * slope / layers + 0.02f), V(-96 - 16 * R(i, seed, 13), 0, 30 * R(i, seed, 14) - 15))) k.Turn(4, 0.055f, -0.16f, 0.045f, 0.06f, 0, 0.24f + 0.14f * R(i, seed, 15)); }
+            k.Use(main);
             k.Sheet(cols + 2, z.Length - 1, (u, v) =>
             {
                 int c = Mathf.RoundToInt(u * (cols + 2)), i = Mathf.RoundToInt(v * (z.Length - 1));
@@ -63,13 +64,13 @@ namespace CM.Art
         {
             float half = span * 0.5f + over, drop = rise * over / (span * 0.5f);
             float slope = Mathf.Sqrt(half * half + (rise + drop) * (rise + drop)), angle = Mathf.Atan2(rise + drop, half) * Mathf.Rad2Deg;
-            Color main = colour ?? (tiles ? P.Tile : P.Thatch);
+            Color main = colour ?? (tiles ? Rich ? Slate : P.Tile : P.Thatch), lightTile = Rich ? P.Hex(0x7F95AC) : P.Hex(0xD9824E), darkTile = Rich ? SlateDark : P.Hex(0x7E3128); int first = k.Pos.Count; Matrix4x4 here = k.Here, back = here.inverse;
             for (int side = 0; side < 2; side++)
                 using (k.At(V(0, eave - drop, 0), V(0, side * 180, 0)))
                 using (k.At(V(0, 0, -half), V(-angle, 0, 0)))
                 {
                     // Boards under the cover close every gap.
-                    k.Use(P.WoodDark); k.Box(V(0, -0.02f, slope * 0.5f), V(length + over * 1.5f, 0.12f, slope));
+                    k.Use(P.WoodDark); for (int b = 0; b < 8; b++) k.Box(V((b - 3.5f) * (length + over * 1.5f) / 8, -0.13f, slope * 0.5f), V((length + over * 1.5f) / 8 + 0.01f, 0.12f, slope));
                     if (!tiles) { Straw(k, length + over * 2, slope, Mathf.Max(3, rows - 1), seed + side, main); continue; }
                     for (int r = 0; r < rows; r++)
                     {
@@ -78,18 +79,20 @@ namespace CM.Art
                         {
                             float w = (length + over * 2) / cols, x = (c + 0.5f - cols * 0.5f) * w;
                             float v = R(c * 7 + r, seed, side);
-                            k.Use(P.Mul(P.Mix(main, v > 0.8f ? P.Hex(0xD9824E) : P.Hex(0x7E3128), Mathf.Abs(v - 0.5f) * 0.7f), 0.92f + v * 0.16f));
+                            k.Use(P.Mul(P.Mix(main, v > 0.8f ? lightTile : darkTile, Mathf.Abs(v - 0.5f) * 0.7f), 0.92f + v * 0.16f)); if (Rich) k.As(Matter.Stone);
                             Shingle(k, V(x + (r % 2 - 0.5f) * w * 0.16f, 0.02f, z - 0.05f * l), w * 0.95f, l * 1.25f, 0.16f + 0.06f * v, 0.05f);
                         }
                     }
                 }
             float top = eave + rise;
-            if (tiles) { k.Use(P.Hex(0x8E3A2A)); int n = Mathf.Max(3, cols / 2 + 1); for (int i = 0; i < n; i++) using (k.At(V((i + 0.5f - n * 0.5f) * (length + over * 2) / n, top + 0.10f, 0), V(0, 0, 90))) k.Turn(7, 0, -0.5f * (length + over * 2) / n, 0.20f, -0.5f * (length + over * 2) / n, 0.24f, 0.5f * (length + over * 2) / n, 0, 0.5f * (length + over * 2) / n); }
+            if (tiles) { if (Rich) k.Use(P.Gold, 0.6f); else k.Use(P.Hex(0x8E3A2A)); int n = Mathf.Max(3, cols / 2 + 1); for (int i = 0; i < n; i++) using (k.At(V((i + 0.5f - n * 0.5f) * (length + over * 2) / n, top + 0.10f, 0), V(0, 0, 90))) k.Turn(7, 0, -0.5f * (length + over * 2) / n, 0.20f, -0.5f * (length + over * 2) / n, 0.24f, 0.5f * (length + over * 2) / n, 0, 0.5f * (length + over * 2) / n); }
             else
             {
                 k.Use(P.Hex(0xB98840)); k.Tube(new[] { V(-length * 0.5f - over * 1.1f, top + 0.16f, 0), V(0, top + 0.12f, 0), V(length * 0.5f + over * 1.1f, top + 0.16f, 0) }, t => 0.27f, 7);
                 k.Use(P.Wood); for (int i = -1; i <= 1; i++) k.Beam(V(i * length * 0.36f - 0.25f, top + 0.42f, -0.30f), V(i * length * 0.36f + 0.25f, top + 0.30f, 0.36f), 0.09f, 0.09f);
             }
+            // Old roofs sag in the middle and lift their ends.
+            for (int i = first; i < k.Pos.Count; i++) { Vector3 q = back.MultiplyPoint3x4(k.Pos[i]); float t = Mathf.Clamp01(Mathf.Abs(q.x) / (length * 0.5f + over)); q.y += (t * t - 0.55f) * Mathf.Min(0.30f, length * 0.035f); k.Pos[i] = here.MultiplyPoint3x4(q); }
         }
 
         /// The two triangle walls under a roof with the ridge along X.
@@ -131,7 +134,7 @@ namespace CM.Art
                         float next = i == perSide - 1 ? len * 0.5f : -len * 0.5f + len * (i + 0.7f + 0.6f * R(seed, side, i)) / perSide;
                         float v = R(seed + 9, side, i);
                         k.Use(P.Mix(StoneDark, P.Hex(0xBDB3A0), v));
-                        k.Box(V((x + next) * 0.5f, h * (0.44f + 0.08f * v), -off * 0.5f), V(next - x - 0.05f, h * (0.9f + 0.16f * v), 0.35f), 0.09f);
+                        using (k.At(V((x + next) * 0.5f, h * (0.44f + 0.08f * v), -off * 0.5f), V(6 * R(seed, i, side) - 3, 8 * R(seed, i, side + 5) - 4, 5 * R(seed, i, side + 9) - 2.5f))) k.Box(default, V(next - x - 0.03f, h * (0.94f + 0.18f * v), 0.42f), Mathf.Min(0.15f, h * 0.24f));
                         x = next;
                     }
                 }
@@ -170,9 +173,10 @@ namespace CM.Art
                 k.Use(P.WoodDark); k.Cylinder(V(-w * 0.62f, 0, 0), V(w * 0.62f, 0, 0), 0.055f, 0.055f, 5);
                 Color c = enemy ? P.Enemy : P.Red;
                 k.Bend = p => 0;
-                k.Use(c); k.Sheet(4, 3, (u, v) => V((u - 0.5f) * w, -l * (1 - v) + (v < 0.01f ? (Mathf.Abs(u - 0.5f) * 2) * l * 0.16f - l * 0.06f : 0), 0.05f * Mathf.Sin(u * 7 + v * 4) * (1 - v)), true, (u, v) => P.Mul(c, 0.72f + 0.42f * v));
-                k.Use(enemy ? P.Bone : P.Gold, 0.4f);
-                for (int s = -1; s <= 1; s += 2) using (k.At(V(0, -l * 0.42f, s * 0.06f), V(s * 90, 0, 0))) k.Turn(8, 0, 0.03f, w * 0.20f, 0.02f, w * 0.20f, 0);
+                k.Group = 1; k.Use(c); k.As(Matter.Cloth); k.Sheet(8, 6, (u, v) => V((u - 0.5f) * w, -l * (1 - v) + (v < 0.01f ? (Mathf.Abs(u - 0.5f) * 2) * l * 0.16f - l * 0.06f : 0), 0.05f * Mathf.Sin(u * 7 + v * 4) * (1 - v)), true, (u, v) => P.Mul(c, 0.72f + 0.42f * v));
+                k.Group = 0; k.Use(P.Gold, 0.65f); for (int s = -1; s <= 1; s += 2) k.Ball(V(s * w * 0.63f, 0, 0), 0.085f, 7, 5);
+                k.Use(enemy ? P.Bone : P.Gold, 0.4f); if (enemy) { for (int s = -1; s <= 1; s += 2) using (k.At(V(0, -l * 0.42f, s * 0.06f), V(s * 90, 0, 0))) k.Turn(8, w * 0.20f, 0, w * 0.20f, 0.02f, 0, 0.03f); }
+                else for (int s = 0; s < 2; s++) Sun(k, V(0, -l * 0.42f, s == 0 ? -0.05f : 0.05f), w * 0.34f, s * 180);
                 k.Bend = null;
             }
         }
@@ -181,18 +185,18 @@ namespace CM.Art
         {
             k.Use(P.WoodDark); k.Cylinder(foot, foot + V(0, pole, 0), 0.07f, 0.045f, 5);
             k.Use(P.Gold, 0.7f); k.Ball(foot + V(0, pole + 0.06f, 0), 0.11f, 6, 4);
-            k.Use(c);
+            k.Group = 1; k.Use(c); k.As(Matter.Cloth);
             k.Bend = p => Mathf.Clamp01((p - foot).x / w) * 0.35f;
-            k.Sheet(5, 2, (u, v) => foot + V(0.05f + u * w, pole - 0.12f - (1 - v) * h * (1 - 0.25f * u), 0.10f * Mathf.Sin(u * 6)), true, (u, v) => P.Mul(c, 0.8f + 0.3f * v));
-            k.Bend = null;
+            k.Sheet(9, 4, (u, v) => foot + V(0.05f + u * w, pole - 0.12f - (1 - v) * h * (1 - 0.25f * u), 0.10f * Mathf.Sin(u * 6)), true, (u, v) => P.Mul(c, 0.8f + 0.3f * v));
+            k.Bend = null; k.Group = 0;
         }
 
         internal static void Barrel(Kit k, Vector3 at, float r = 0.34f, float h = 0.85f)
         {
             using (k.At(at))
             {
-                k.Use(P.Wood); k.Turn(8, 0, 0, r * 0.84f, 0, r, h * 0.5f, r * 0.84f, h, r * 0.72f, h - 0.05f, 0, h - 0.05f);
-                k.Use(P.SteelDark, 0.4f); k.Turn(8, r * 0.93f, h * 0.20f, r * 0.97f, h * 0.30f); k.Turn(8, r * 0.97f, h * 0.70f, r * 0.93f, h * 0.80f);
+                k.Use(P.Wood); k.Turn(14, 0, 0, r * 0.84f, 0, r * 0.97f, h * 0.28f, r, h * 0.5f, r * 0.97f, h * 0.72f, r * 0.84f, h, r * 0.74f, h, r * 0.72f, h - 0.06f, 0, h - 0.06f);
+                k.Use(P.SteelDark, 0.4f); k.Turn(14, r * 0.92f, h * 0.17f, r * 0.98f, h * 0.18f, r * 1.01f, h * 0.29f, r * 0.95f, h * 0.30f); k.Turn(14, r * 0.95f, h * 0.70f, r * 1.01f, h * 0.71f, r * 0.98f, h * 0.82f, r * 0.92f, h * 0.83f);
             }
         }
 
@@ -261,7 +265,7 @@ namespace CM.Art
                     {
                         k.Use(P.WoodDark); k.Box(V(0, -0.02f, 1.1f), V(5.7f, 0.12f, 2.2f));
                         if (!late) Straw(k, 6.0f, 2.3f, 2, s + 5, P.Thatch);
-                        else for (int r = 0; r < 2; r++) for (int c = 0; c < 6; c++) { float v = R(c, s + 5, r); k.Use(P.Mix(P.Tile, P.Hex(0x7E3128), v * 0.5f)); Shingle(k, V((c - 2.5f) * 1.0f, 0.02f, 0.55f + r * 1.1f), 0.95f, 1.35f, 0.18f + 0.06f * v, 0.05f); }
+                        else for (int r = 0; r < 2; r++) for (int c = 0; c < 6; c++) { float v = R(c, s + 5, r); k.Use(Rich ? P.Mix(Slate, SlateDark, v * 0.5f) : P.Mix(P.Tile, P.Hex(0x7E3128), v * 0.5f)); if (Rich) k.As(Matter.Stone); Shingle(k, V((c - 2.5f) * 1.0f, 0.02f, 0.55f + r * 1.1f), 0.95f, 1.35f, 0.18f + 0.06f * v, 0.05f); }
                     }
                     Window(k, V(-1.3f, 1.85f, -0.82f), 0, 0.7f, 0.7f, false); Window(k, V(1.3f, 1.85f, -0.82f), 0, 0.7f, 0.7f, false);
                 }
@@ -281,7 +285,7 @@ namespace CM.Art
                 k.Use(P.Hex(0xEADDBC)); k.Box(V(0, eave + 4.3f, 0.6f), V(1.5f, 1.6f, 1.5f)); k.Use(P.WoodDark);
                 for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2) k.Box(V(sx * 0.72f, eave + 5.4f, 0.6f + sz * 0.72f), V(0.2f, 1.2f, 0.2f));
                 k.Use(P.Gold, 0.8f); using (k.At(V(0, eave + 5.2f, 0.6f))) k.Turn(8, 0.42f, 0, 0.30f, 0.20f, 0.24f, 0.52f, 0, 0.62f);
-                k.Use(P.Tile); using (k.At(V(0, eave + 5.95f, 0.6f), V(0, 45, 0))) k.Turn(4, 0, 0, 1.45f, 0, 0.55f, 0.75f, 0, 2.1f);
+                k.Use(Rich ? Slate : P.Tile); using (k.At(V(0, eave + 5.95f, 0.6f), V(0, 45, 0))) k.Turn(4, 0, 0, 1.45f, 0, 0.55f, 0.75f, 0, 2.1f);
                 Flag(k, V(-4.6f, 0, 4.0f), 8.6f, 2.2f, 1.2f, P.Red); Flag(k, V(4.6f, 0, -3.6f), 7.4f, 2.0f, 1.1f, P.Red);
             }
             else { Logs(k, V(4.7f, 0, -4.3f), 1.6f, 3, 0.20f, 15); Flag(k, V(0, eave + 3.7f, 4.9f), 2.6f, 1.6f, 0.9f, P.Red); }
@@ -398,7 +402,7 @@ namespace CM.Art
 
         internal static void Shield(Kit k, Vector3 at, float r, Color c, float yaw = 0)
         {
-            using (k.At(at, V(-90, yaw, 0), null)) { k.Use(c); k.Keep = 3; k.Turn(10, 0, 0.14f, r * 0.5f, 0.11f, r * 0.94f, 0.04f, r * 0.94f, 0); k.Keep = 1; k.Use(P.Steel, 0.6f); k.Turn(10, r * 0.90f, 0.05f, r * 1.05f, 0.06f, r * 1.05f, 0); k.Ball(V(0, 0.13f, 0), V(r * 0.26f, r * 0.2f, r * 0.26f), 6, 4); }
+            using (k.At(at, V(-90, yaw, 0), null)) { k.Use(c); k.Keep = 3; k.Turn(16, r * 0.94f, 0, r * 0.94f, 0.04f, r * 0.5f, 0.11f, 0, 0.14f); k.Keep = 1; k.Use(P.Steel, 0.6f); k.Turn(16, r * 1.05f, 0, r * 1.06f, 0.05f, r * 1.0f, 0.075f, r * 0.90f, 0.06f); k.Ball(V(0, 0.13f, 0), V(r * 0.26f, r * 0.2f, r * 0.26f), 6, 4); }
         }
 
         public static Model Barracks(string id, bool late)
@@ -409,7 +413,7 @@ namespace CM.Art
             using (k.At(V(0, 0, 2.3f)))
             {
                 StoneBase(k, 8.8f, 4.2f, 0.5f, 5, 5);
-                Framed(k, 8.4f, 3.8f, 0.5f, 2.6f, late ? P.Hex(0xEADDBC) : P.WoodLight, P.WoodDark, 4, late);
+                Framed(k, 8.4f, 3.8f, 0.5f, 2.30f, late ? P.Hex(0xEADDBC) : P.WoodLight, P.WoodDark, 4, late);
                 GableWalls(k, 8.2f, 3.8f, 3.1f, 2.3f, late ? P.Hex(0xEADDBC) : P.WoodLight);
                 Gable(k, 8.6f, 3.8f, 3.1f, 2.4f, 0.55f, late, late ? 4 : 4, late ? 9 : 6, 6);
                 Door(k, V(0, 0.5f, -1.98f), 1.5f, 1.95f, true);
@@ -526,7 +530,7 @@ namespace CM.Art
                 {
                     k.Use(P.WoodDark); int a = k.Vert(V(-2.1f, 0, -2.1f), V(0, 0.6f, -0.8f), k.Paint); k.Vert(V(2.1f, 0, -2.1f), V(0, 0.6f, -0.8f), k.Paint); k.Vert(V(0, 2.3f, 0), V(0, 0.6f, -0.8f), k.Paint); k.Tri(a, a + 2, a + 1);
                     using (k.At(V(0, 0, -2.2f), V(-46, 0, 0)))
-                        for (int r = 0; r < 4; r++) { int n = 5 - r; for (int c = 0; c < n; c++) { float v = R(r * 5 + c, side, 33), w = 0.92f; k.Use(late ? P.Mix(P.Tile, P.Hex(0x7E3128), v * 0.6f) : P.Mix(P.Thatch, P.ThatchDark, v * 0.6f)); Shingle(k, V((c - (n - 1) * 0.5f) * w, 0, 0.35f + r * 0.76f), w * 0.98f, 1.0f, 0.18f + 0.05f * v, 0.05f); } }
+                        for (int r = 0; r < 4; r++) { int n = 5 - r; for (int c = 0; c < n; c++) { float v = R(r * 5 + c, side, 33), w = 0.92f; k.Use(late ? P.Mix(TileNow, P.Hex(0x7E3128), v * 0.6f) : P.Mix(P.Thatch, P.ThatchDark, v * 0.6f)); Shingle(k, V((c - (n - 1) * 0.5f) * w, 0, 0.35f + r * 0.76f), w * 0.98f, 1.0f, 0.18f + 0.05f * v, 0.05f); } }
                 }
             Flag(k, V(0, 10.6f, 0), 1.9f, 1.5f, 0.85f, P.Red);
             k.Use(P.Gold, 0.8f); using (k.At(V(0, 7.6f, 0))) k.Turn(8, 0.36f, 0, 0.26f, 0.18f, 0.2f, 0.44f, 0, 0.52f);

@@ -1,0 +1,5 @@
+<!-- CM.Missions is only found by its name (MissionBook), so the build must not take it out. -->
+<linker>
+    <assembly fullname="CM.Missions" preserve="all" />
+    <assembly fullname="CM.Save" preserve="all" />
+</linker>

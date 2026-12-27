@@ -34,6 +34,9 @@ namespace CM.App
             if (s.SnapDegrees < 15 || s.SnapDegrees > 90) s.SnapDegrees = normal.SnapDegrees;
             s.LandHeightOffset = float.IsNaN(s.LandHeightOffset) ? 0 : Mathf.Clamp(s.LandHeightOffset, -0.4f, 0.4f);
             s.Volume = float.IsNaN(s.Volume) ? normal.Volume : Mathf.Clamp01(s.Volume);
+            s.MusicVolume = float.IsNaN(s.MusicVolume) ? normal.MusicVolume : Mathf.Clamp01(s.MusicVolume);
+            s.VoiceVolume = float.IsNaN(s.VoiceVolume) ? normal.VoiceVolume : Mathf.Clamp01(s.VoiceVolume);
+            s.EffectsVolume = float.IsNaN(s.EffectsVolume) ? normal.EffectsVolume : Mathf.Clamp01(s.EffectsVolume);
         }
 
         /// Call it every frame: it looks once in two seconds and writes only when something has changed.

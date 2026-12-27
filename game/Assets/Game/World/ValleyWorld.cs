@@ -7,13 +7,13 @@ using UnityEngine;
 
 namespace CM.World
 {
-    internal sealed class ValleyWorld : IValleyWorld, IValleyMood
+    internal sealed class ValleyWorld : IValleyWorld, IValleyMood, IValleyWeather
     {
         readonly Services services;
         GameObject root;
         Store store;
         string shownId;
-        float hour = 1, cover, fadingAmount;
+        float day = 1, cover, fadingAmount, weatherAmount; WeatherKind weather;
 
         internal LandShape Land { get; private set; }
         internal Weather Weather { get; private set; }
@@ -22,6 +22,7 @@ namespace CM.World
         internal ResourceNodes Nodes { get; private set; }
         internal GameObject Root => root;
         internal float BuildSeconds { get; private set; }
+        internal string BuildSteps { get; private set; }        // milliseconds of each step, for the tests
 
         public ValleyWorld(Services services) { this.services = services; }
 
@@ -40,7 +41,8 @@ namespace CM.World
                 Build(valleyId, map);
                 Weather.Save();
             }
-            Weather.SetHour(hour); Weather.SetCover(cover); Fading.Set(fadingAmount);
+            Painter.Use(); Rocks.Use(Land);
+            Weather.SetDay(day); Weather.SetCover(cover); Weather.SetWeather(weather, weatherAmount); Fading.Set(fadingAmount);
             Weather.Tick(0, services.Rig);
         }
 
@@ -52,20 +54,28 @@ namespace CM.World
 
         void Build(string valleyId, IValleyMap map)
         {
-            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var clock = System.Diagnostics.Stopwatch.StartNew(); double before = 0; BuildSteps = "";
+            void Step(string name) { double now = clock.Elapsed.TotalMilliseconds; BuildSteps += $"{name} {now - before:0}, "; before = now; }
             shownId = valleyId;
             root = new GameObject("World " + valleyId);
             store = new Store(root.transform);
-            Land = new LandShape(map, ValleyLook.For(valleyId), valleyId);
-            LandMesh.Build(Land, store);
-            Waters.Build(Land, store);
-            Plants.Woods(Land, store);
-            Plants.Grass(Land, store);
+            Painter.Use(); Step("paint");
+            Land = new LandShape(map, valleyId);
+            Step("shape"); LandMesh.Build(Land, store); Step("land");
+            Waters.Build(Land, store); Step("water");
+            var shop = new Workshop();
+            Plants.Woods(Land, store, shop);
+            Plants.Grass(Land, store, shop);
+            Rocks.Build(Land, store, shop);
+            Step("rocks"); shop.Run(store); Step("plants and stones");
             Nodes = new ResourceNodes(Land, store, services.Art);
-            Life = new Life(Land, store, services.Art);
-            Weather = new Weather(Land, store, services.Art);
-            Fading = new Fading(Land, store, services.Art);
+            Life = new Life(Land, store, services.Art); Step("life");
+            Weather = new Weather(Land, store); Step("weather");
+            Fading = new Fading(Land, store, services.Art); Step("fading");
             root.AddComponent<WorldTicker>().World = this;
+#if UNITY_EDITOR
+            if (SlowPictures.Wanted) root.AddComponent<SlowPictures>().Watch(services.Art);
+#endif
             BuildSeconds = (float)clock.Elapsed.TotalSeconds;
         }
 
@@ -74,7 +84,8 @@ namespace CM.World
             if (root == null || !root.activeSelf) return;
             root.SetActive(false);
             Weather.Restore();
-            Fading.ClearGlobals();
+            Fading.ClearGlobals(); Rocks.Clear();
+            weather = WeatherKind.Clear; weatherAmount = 0;
         }
 
         void Free()
@@ -121,8 +132,10 @@ namespace CM.World
 
         // ---------- IValleyMood ----------
 
-        public void SetNodes(IReadOnlyList<NodeState> nodes) { Nodes?.Set(nodes); }
-        public void SetHour(float hour01) { hour = hour01; if (Shown) Weather.SetHour(hour01); }
+        public void SetNodes(IReadOnlyList<NodeState> nodes) { if (Nodes == null) return; Nodes.Look(services.Rig.Head.position); Nodes.Set(nodes); }
+        public void SetHour(float hour01) => SetDay(Mathf.Clamp01(hour01));
+        public void SetDay(float hour) { day = hour; if (Shown) Weather.SetDay(hour); }
+        public void SetWeather(WeatherKind kind, float amount01) { weather = kind; weatherAmount = amount01; if (Shown) Weather.SetWeather(kind, amount01); }
         public void SetSunCover(float amount01) { cover = amount01; if (Shown) Weather.SetCover(amount01); }
         public void SetFading(float amount01) { fadingAmount = amount01; if (Shown) Fading.Set(amount01); }
 
@@ -147,7 +160,7 @@ namespace CM.World
             Weather.Tick(dt, services.Rig);
             Life.Tick(dt, services.Rig);
             Fading.Tick(dt);
-            Nodes.Tick(dt);
+            Nodes.Look(services.Rig.Head.position); Nodes.Tick(dt);
         }
     }
 

@@ -13,6 +13,7 @@ namespace CM.Player
         public Vector3 Speed;
         public bool Flat, Fist, Pinching;
         public Vector3 Head;
+        public float Above;             // height of the palm over the ground of the valley; only filled when a gesture needs it
 
         public Vector3 PalmNormal => Palm.rotation * Vector3.down;      // the way the palm looks
         public bool PalmUp => Vector3.Angle(PalmNormal, Vector3.up) <= HandTuning.PalmUpAngle;

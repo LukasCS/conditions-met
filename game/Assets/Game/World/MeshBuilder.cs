@@ -1,5 +1,9 @@
 // Collects triangles with painted corners and makes one mesh of them. Colours are linear numbers.
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -12,12 +16,32 @@ namespace CM.World
         public readonly List<Vector2> Uvs = new List<Vector2>();
         public readonly List<int> Triangles = new List<int>();
 
+        // For the shaders of this module (CM/Foliage, CM/Stone, CM/River): four numbers in uv and four in uv1 at every corner.
+        public bool Rich, Precise;          // Precise: whole numbers of metres in uv, for water
+        public Vector4 Pen, More;
+        readonly List<Vector4> pens = new List<Vector4>(), mores = new List<Vector4>();
+
+        /// Empty again, with the settings of another builder. The lists keep their room.
+        public MeshBuilder Again(MeshBuilder like)
+        {
+            Points.Clear(); Normals.Clear(); Colours.Clear(); Uvs.Clear(); Triangles.Clear(); pens.Clear(); mores.Clear(); small = null; smallTriangles = null;
+            Rich = like.Rich; Precise = like.Precise; Pen = like.Pen; More = like.More; return this;
+        }
+
+        /// Gives the packed corners to another builder, which makes the mesh of them.
+        public void HandOver(MeshBuilder to) { to.small = small; to.smallTriangles = smallTriangles; to.smallBounds = smallBounds; small = null; smallTriangles = null; }
+        public bool Packed => small != null && small.Length > 0;
+
+        /// A builder for stone: which paint, metres until it repeats, light from inside, glass 0..1.
+        public static MeshBuilder Stone(Paint paint, float tile = 5, float glow = 0, float glass = 0) => new MeshBuilder { Rich = true, Pen = new Vector4((int)paint, 1 / tile, glow, glass) };
+
         public static Color Hex(int rgb) => new Color((rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f, 1).linear;
         public static Color Times(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, c.a);
 
         public int Corner(Vector3 p, Vector3 n, Color c, Vector2 uv = default)
         {
             Points.Add(p); Normals.Add(n); Colours.Add(c); Uvs.Add(uv);
+            if (Rich) { pens.Add(Pen); mores.Add(More); }
             return Points.Count - 1;
         }
 
@@ -56,6 +80,8 @@ namespace CM.World
             for (int i = 0; i < sides; i++) Triangle(top + (i + 1) % sides, top + i, tip);
         }
 
+        /// Before several threads make stones and crowns.
+        public static void Ready() { if (ball12 == null) MakeBalls(); }
         static Vector3[] ball12, ball42; static int[] tri20, tri80;
 
         /// A round lump: 20 triangles, or 80 when fine. Dark below, light above.
@@ -99,14 +125,110 @@ namespace CM.World
             ball42 = p.ToArray(); tri80 = fine.ToArray();
         }
 
+        /// A stone with flat broken faces: 20 or 80 triangles with own corners. Dark at the foot, light above.
+        public void Boulder(Vector3 middle, Vector3 size, Quaternion turn, Color colour, bool fine, float rough, int seed)
+        {
+            if (ball12 == null) MakeBalls();
+            var points = fine ? ball42 : ball12; var tris = fine ? tri80 : tri20;
+            Vector3 At(int i) { Vector3 p = points[i] * (1 + rough * (Noise.Pick(seed, i) - 0.5f) * 2); p.y = Mathf.Max(p.y, -0.55f); return middle + turn * Vector3.Scale(p, size); }
+            for (int i = 0; i < tris.Length; i += 3)
+            {
+                Vector3 a = At(tris[i]), b = At(tris[i + 1]), c = At(tris[i + 2]), n = Vector3.Cross(b - a, c - a).normalized;
+                Color face = Times(colour, 0.90f + 0.20f * Noise.Pick(seed + 7, i));
+                Color Low(Vector3 p) { Color k = face; k.a = Mathf.Lerp(0.45f, 1, Mathf.Clamp01((p.y - middle.y) / size.y * 0.8f + 0.6f)); return k; }
+                int first = Corner(a, n, Low(a)); Corner(b, n, Low(b)); Corner(c, n, Low(c)); Triangle(first, first + 1, first + 2);
+            }
+        }
+
+        /// A crystal or a splinter: a column with a point, flat faces.
+        public void Prism(Vector3 foot, Vector3 up, float radius, float height, int sides, Color low, Color high, float turn, float pointed = 0.35f)
+        {
+            Vector3 side = Vector3.Cross(up, Mathf.Abs(up.y) > 0.9f ? Vector3.right : Vector3.up).normalized, other = Vector3.Cross(up, side);
+            Vector3 Ring(int i, float r, float h) { float a = turn + i * Mathf.PI * 2 / sides; return foot + (side * Mathf.Cos(a) + other * Mathf.Sin(a)) * r + up * h; }
+            Vector3 tip = foot + up * height + side * (radius * 0.35f * Mathf.Sin(turn * 7)); float neck = height * (1 - pointed);
+            for (int i = 0; i < sides; i++)
+            {
+                Vector3 a = Ring(i, radius * 0.85f, 0), b = Ring(i + 1, radius * 0.85f, 0), c = Ring(i + 1, radius, neck), d = Ring(i, radius, neck), n = Vector3.Cross(d - a, c - a).normalized;
+                if (Vector3.Dot(n, a - foot) < 0) n = -n;
+                Color mid = Color.Lerp(low, high, 0.7f);
+                int k = Corner(a, n, low); Corner(b, n, low); Corner(c, n, mid); Corner(d, n, mid); Outwards(k, k + 1, k + 2, n); Outwards(k, k + 2, k + 3, n);
+                Vector3 m = Vector3.Cross(tip - d, c - d).normalized; if (Vector3.Dot(m, d - foot) < 0) m = -m;
+                k = Corner(d, m, mid); Corner(c, m, mid); Corner(tip, m, high); Outwards(k, k + 1, k + 2, m);
+            }
+        }
+
+        void Outwards(int a, int b, int c, Vector3 n) { if (Vector3.Dot(Vector3.Cross(Points[b] - Points[a], Points[c] - Points[a]), n) >= 0) Triangle(a, b, c); else Triangle(a, c, b); }
+
+        // 40 bytes for each corner instead of 76: the land has 400,000 of them.
+        [StructLayout(LayoutKind.Sequential)]
+        struct Small { public Vector3 P; public sbyte Nx, Ny, Nz, Nw; public ushort R, G, B, A; public half4 Pen, More; }
+        static readonly VertexAttributeDescriptor[] SmallLayout =
+        {
+            new VertexAttributeDescriptor(VertexAttribute.Position), new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.SNorm8, 4), new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.UNorm16, 4),
+            new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float16, 4), new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float16, 4)
+        };
+        Small[] small; int[] smallTriangles; Bounds smallBounds;
+
+        /// The part of ToMesh that any thread may do. Only for Rich builders.
+        public void Pack()
+        {
+            small = new Small[Points.Count]; smallTriangles = Triangles.ToArray();
+            Vector3 low = Vector3.one * 1e9f, high = -low;
+            for (int i = 0; i < small.Length; i++)
+            {
+                Vector3 p = Points[i], n = Normals[i]; Color c = Colours[i];
+                low = Vector3.Min(low, p); high = Vector3.Max(high, p);
+                small[i] = new Small { P = p, Nx = (sbyte)(n.x * 127), Ny = (sbyte)(n.y * 127), Nz = (sbyte)(n.z * 127), R = Short(c.r), G = Short(c.g), B = Short(c.b), A = Short(c.a), Pen = new half4((float4)pens[i]), More = new half4((float4)mores[i]) };
+            }
+            smallBounds.SetMinMax(low, high);
+        }
+        static ushort Short(float v) => (ushort)(Mathf.Clamp01(v) * 65535);
+
         public Mesh ToMesh(string name)
         {
+            if (Rich && !Precise)
+            {
+                if (small == null) Pack();
+                var packed = new Mesh { name = name, hideFlags = HideFlags.DontSave };
+                const MeshUpdateFlags quiet = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
+                packed.SetVertexBufferParams(small.Length, SmallLayout); packed.SetVertexBufferData(small, 0, 0, small.Length, 0, quiet);
+                packed.SetIndexBufferParams(smallTriangles.Length, IndexFormat.UInt32); packed.SetIndexBufferData(smallTriangles, 0, 0, smallTriangles.Length, quiet);
+                packed.subMeshCount = 1; packed.SetSubMesh(0, new SubMeshDescriptor(0, smallTriangles.Length) { bounds = smallBounds, vertexCount = small.Length }, quiet);
+                packed.bounds = smallBounds; small = null; smallTriangles = null;
+                return packed;
+            }
             var mesh = new Mesh { name = name, hideFlags = HideFlags.DontSave };
             if (Points.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
-            mesh.SetVertices(Points); mesh.SetNormals(Normals); mesh.SetColors(Colours); mesh.SetUVs(0, Uvs);
+            mesh.SetVertices(Points); mesh.SetNormals(Normals); mesh.SetColors(Colours);
+            if (Rich) { mesh.SetUVs(0, pens); mesh.SetUVs(1, mores); } else mesh.SetUVs(0, Uvs);
             mesh.SetTriangles(Triangles, 0);
             mesh.RecalculateBounds();
             return mesh;
+        }
+    }
+
+    /// Many meshes at once: a few threads work the corners out, the main thread hands them to the graphics card.
+    internal sealed class Workshop
+    {
+        sealed class Job { public string Name; public Material Material; public Transform Parent; public bool Shadow; public MeshBuilder Mesh; public System.Action<MeshBuilder> Work; }
+        readonly List<Job> jobs = new List<Job>();
+        // One builder for each thread; their lists stay for the next mesh and the next land.
+        static readonly ConcurrentBag<MeshBuilder> benches = new ConcurrentBag<MeshBuilder>();
+
+        /// mesh gives the settings. It has to be Rich and not Precise.
+        public void Add(string name, Material material, Transform parent, bool shadow, MeshBuilder mesh, System.Action<MeshBuilder> work) =>
+            jobs.Add(new Job { Name = name, Material = material, Parent = parent, Shadow = shadow, Mesh = mesh, Work = work });
+
+        public void Run(Store store)
+        {
+            MeshBuilder.Ready();
+            Parallel.ForEach(jobs, LandMesh.Few, () => benches.TryTake(out var b) ? b : new MeshBuilder(), (j, state, bench) =>
+            {
+                j.Work(bench.Again(j.Mesh)); if (bench.Triangles.Count > 0) { bench.Pack(); bench.HandOver(j.Mesh); }
+                return bench;
+            }, bench => { if (benches.Count < 4) benches.Add(bench); });
+            foreach (var j in jobs) if (j.Mesh.Packed) store.Show(j.Mesh.ToMesh(j.Name), j.Material, j.Parent, j.Shadow);
+            jobs.Clear();
         }
     }
 
@@ -127,6 +249,7 @@ namespace CM.World
             if (materials.TryGetValue(key, out var m)) return m;
             var s = Shader.Find(shader);
             if (s == null) s = Resources.Load<Shader>(shader.Replace("/", ""));
+            if (s == null) { Debug.LogError("CM WORLD: no shader " + shader); s = Shader.Find("Universal Render Pipeline/Unlit"); }
             m = Keep(new Material(s) { name = key, hideFlags = HideFlags.DontSave });
             materials[key] = m;
             return m;

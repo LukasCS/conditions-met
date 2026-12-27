@@ -10,7 +10,7 @@ namespace CM.Art
         const float WinX = -0.86f, WinY = 1.48f, WinW = 0.96f, WinH = 1.02f;
         static readonly Color Wall = P.Hex(0x767A9C), WallDark = P.Hex(0x5D618A), Trim = P.Hex(0xC9BFB0), Plastic = P.Hex(0x33323E), PlasticLight = P.Hex(0x55546A), Paper = P.Hex(0xEFE6D2);
 
-        static Kit New(float grain = 5) => new Kit { Grain = grain };
+        static Kit New(float grain = 5) => new Kit { Grain = grain, Indoors = true, Relief = 0.30f };
         static Model Done(string id, Kit k, float shade = 1, bool ground = true) { k.Darken(shade, ground, 40, 0.42f); return new Model(id, k); }
         static float R(int a, int b = 0) => Hash(a, b, 7);
 

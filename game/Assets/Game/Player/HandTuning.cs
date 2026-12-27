@@ -31,6 +31,18 @@ namespace CM.Player
         public const float ClearReady = 0.2f, ClearTime = 0.5f;
         public const float BuildPalmTime = 0.25f, BuildPalmFaceAngle = 65f;
 
+        // What each people does with the hands (PeopleGestures.cs). "Near" and "above" are real metres over the ground of the valley.
+        public const float StampSpeed = 0.8f, StampAngle = 40f, StampTime = 0.05f, StampReady = 0.08f;
+        public const float StampStop = 0.35f, StampBrake = 0.14f, StampNear = 0.20f;       // it must stop within this time, this near to the ground
+        public const float FingerCurl = 0.24f, FingerOthers = 0.50f;                       // index finger straighter, all others more rolled in
+        public const float FingerNear = 0.12f, FingerTime = 0.12f, FingerFarTime = 0.45f, FingerMemory = 0.12f;
+        public const float PullSpeed = 0.9f, PullTime = 0.04f, PullAngle = 40f, PullRise = 0.09f, PullAside = 0.14f, PullWithin = 2.0f;
+        public const float ThrowSpeed = 1.2f, ThrowHeld = 0.15f, ThrowMemory = 0.09f, ThrowDown = 35f;   // setting something down fast is no throw
+        public const float SeedFull = 0.12f, SeedOver = 60f, RubStroke = 0.006f, RubPause = 0.35f;
+        public const int RubStrokes = 3;
+        public const float BannerOver = -0.02f, BannerUnder = -0.14f, BannerTime = 0.40f, BannerSpeed = 0.6f;   // over the eyes
+        public const float ReachNear = 0.50f;               // a hand lower than this over the ground means the ground below it, a higher one what it points at
+
         public const float NearHead = 0.10f;                // gestures nearer to the headset do not count
         public const float LostHand = 0.35f;
         public const float Jump = 12f;                      // faster than this is a tracking error

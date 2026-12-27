@@ -90,7 +90,7 @@ namespace CM.Battle
         /// Pole and pointed cloth. Height 1. Used for the meeting place of new units and for the banners seen from the sky.
         public static GameObject Banner(Transform parent, Team3 side) => Place("Banner" + side, parent, () =>
         {
-            Color32 cloth = side == Team3.Own ? Paint.Red : side == Team3.Rally ? Paint.Gold : Paint.Enemy;
+            Color32 cloth = side == Team3.Own ? Paint.Red : side == Team3.Rally ? Paint.Gold : side == Team3.Way ? Paint.Leaf : Paint.Enemy;
             return new Kit()
                 .Tube(Vector3.zero, new Vector3(0, 1, 0), 0.025f, 0.02f, Paint.Wood, 6)
                 .Tube(new Vector3(0, 1, 0), new Vector3(0, 1.07f, 0), 0.045f, 0.004f, Paint.Gold, 6)
@@ -99,5 +99,5 @@ namespace CM.Battle
         });
     }
 
-    internal enum Team3 { Own, Enemy, Rally }
+    internal enum Team3 { Own, Enemy, Rally, Way }
 }

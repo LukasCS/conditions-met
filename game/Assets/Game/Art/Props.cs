@@ -4,7 +4,7 @@ using static CM.Art.Num;
 
 namespace CM.Art
 {
-    internal static class Props
+    internal static partial class Props
     {
         static float R(int a, int b = 0) => Hash(a, b, 23);
 

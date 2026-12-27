@@ -161,6 +161,74 @@ namespace CM.Tests.PlayerTests
         }
 
         [Test]
+        public void ControllersMakeTheGesturesOfThePeoples()
+        {
+            rig.Blink(new Vector3(100, 3, 100), 0, ViewLevel.Command);
+            Step();
+            float ground = (3 - rig.Offset.position.y) / rig.Scale;
+            Vector3 at = new Vector3(0.2f, ground + 0.55f, 0.4f);
+            int stamps = 0, pulls = 0, throws = 0, winds = 0, meteors = 0; bool clears = false; Vector3 point = default, fly = default;
+            void Go(Vector3 speed, int frames)
+            {
+                for (int i = 0; i < frames; i++)
+                {
+                    at += speed * 0.011f; At(right, at); Step();
+                    if (hands.StampDown(Side.Right, out Vector3 p)) { stamps++; point = p; }
+                    if (hands.PulledUp(Side.Right, out p)) { pulls++; point = p; }
+                    if (hands.Threw(Side.Right, out p)) { throws++; fly = p; }
+                    if (hands.WindThrown(Side.Right, out _)) winds++;
+                    if (hands.MeteorStruck(Side.Right, out _)) meteors++;
+                    clears |= hands.ClearSelectionDown;
+                }
+            }
+            Go(Vector3.zero, 20); Go(Vector3.down * 1.6f, 25); Go(Vector3.zero, 20);
+            Assert.AreEqual(1, stamps, "the carried controller comes down on the ground");
+            Assert.AreEqual(3, point.y, 0.01f);
+
+            Set(right, "secondaryButton", 1); Go(Vector3.zero, 15);
+            Assert.IsFalse(hands.FingerDraws(Side.Right, out _), "a short press clears the selection");
+            Go(Vector3.zero, 60);
+            Assert.IsTrue(hands.FingerDraws(Side.Right, out _));
+            Set(right, "secondaryButton", 0); Go(Vector3.zero, 20);
+            Assert.IsFalse(hands.FingerDraws(Side.Right, out _) || clears);
+
+            Set(right, "grip", 1); Go(Vector3.zero, 10); Go(Vector3.up * 1.5f, 20); Set(right, "grip", 0); Go(Vector3.zero, 20);
+            Assert.AreEqual(1, pulls);
+
+            throws = 0;
+            Set(right, "trigger", 1); Go(Vector3.zero, 30); Go(new Vector3(0, 0.8f, 2), 15); Set(right, "trigger", 0); Go(new Vector3(0, 0.8f, 2), 2); Go(Vector3.zero, 10);
+            Assert.AreEqual(1, throws);
+            Assert.AreEqual(2.15f, fly.magnitude, 0.2f);
+
+            // Palm up with the side button, then turned over. The land stays where it is.
+            Quaternion over = Quaternion.LookRotation(Vector3.up, Vector3.back), under = over;
+            for (int i = 0; i < 4; i++)
+            {
+                Quaternion turn = Quaternion.AngleAxis(90 * i, Vector3.forward) * over;
+                if (Vector3.Angle(Controllers.PalmFromGrip(Side.Right, turn) * Vector3.down, Vector3.up) < 5) under = turn;
+            }
+            Assert.AreNotEqual(over, under);
+            Write(right, right.GetChildControl<QuaternionControl>("deviceRotation"), under); Go(Vector3.zero, 5);
+            Set(right, "grip", 1); Go(Vector3.zero, 20);
+            Assert.IsFalse(hands.SeedFalls(Side.Right, out _));
+            Write(right, right.GetChildControl<QuaternionControl>("deviceRotation"), Quaternion.AngleAxis(180, Vector3.forward) * under); Go(Vector3.zero, 3);
+            Assert.IsTrue(hands.SeedFalls(Side.Right, out _));
+            Vector3 stood = rig.Root.position;
+            Go(Vector3.right * 0.5f, 30);
+            Assert.Less(Vector3.Distance(stood, rig.Root.position), 0.01f, "the hand sows and does not pull the land");
+            Set(right, "grip", 0); Go(Vector3.zero, 3);
+            Assert.IsFalse(hands.SeedFalls(Side.Right, out _));
+
+            at = rig.Head.localPosition + new Vector3(0.2f, 0.05f, 0.3f);
+            Set(right, "grip", 1); Go(Vector3.zero, 60);
+            Assert.IsTrue(hands.BannerHeld(Side.Right, out Vector3 banner));
+            Assert.AreEqual(3, banner.y, 0.01f);
+            Set(right, "grip", 0); Go(Vector3.zero, 3);
+            Assert.IsFalse(hands.BannerHeld(Side.Right, out _));
+            Assert.AreEqual(0, winds + meteors);
+        }
+
+        [Test]
         public void ReadingMakesNoMemory()
         {
             Step(50);

@@ -126,6 +126,47 @@ namespace CM.Tests.ArtTests
         [Test] public void Sheet_BuildingsBack() => Units("art-buildings-back", System.Array.ConvertAll(Houses, h => "building." + h + ".1"), 13.5f, 6, 4, null, 205, 0.55f);
         [Test] public void Sheet_Nature() => Units("art-nature", new[] { "nature.tree.a", "nature.tree.b", "nature.tree.pine", "nature.bush", "nature.gold", "nature.rock", "nature.sheep", "nature.bird", "nature.stump", "nature.log", "nature.grass", "nature.flowers", "nature.reed" }, 4.2f, 4, 5, null, 160, 0.4f);
 
+        // ---- the second version ----
+
+        static string[] People(Race race) { var ids = new List<string>(); foreach (var u in Peoples.Units) if (u.Race == race) ids.Add(u.ArtId); return ids.ToArray(); }
+        static string[] Built(Race race, int age) { var ids = new List<string>(); foreach (var b in Peoples.Buildings) if (b.Race == race && !b.ArtId.Contains("wall")) ids.Add(b.ArtId + "." + age); return ids.ToArray(); }
+
+        [Test]
+        public void Sheet_Peoples()
+        {
+            foreach (Race race in new[] { Race.Hearthfolk, Race.Liraen, Race.Dorrim, Race.Gorrak })
+            {
+                string name = race.ToString().ToLowerInvariant(); var ids = People(race); Units("art-people-" + name, ids, 3.4f, 2.6f, 5, null, 155);
+                for (int age = 1; age <= 3; age += 2) Units("art-town-" + name + "-" + age, Built(race, age), 14.5f, 6, 5, null, 24, 0.55f);
+            }
+        }
+
+        /// Upper row: the model of the first version. Lower row: the same id now.
+        [Test]
+        public void Sheet_BeforeAndAfter()
+        {
+            void Pair(string name, string[] ids, float gap, float height, float yaw, float pitch) { var all = new List<string>(); foreach (string i in ids) all.Add("first." + i); all.AddRange(ids); Units(name, all.ToArray(), gap, height, ids.Length, null, yaw, pitch); }
+            Pair("art-compare-units", new[] { "unit.villager", "unit.swordsman", "unit.spearman", "unit.archer", "unit.slinger", "unit.gorrak" }, 2.1f, 2, 155, 0.34f);
+            Pair("art-compare-big", new[] { "unit.rider", "unit.avatar", "unit.fangrider", "unit.troll" }, 3.8f, 3, 145, 0.34f);
+            Pair("art-compare-buildings", new[] { "building.hall.1", "building.house.1", "building.barracks.2", "building.tower.2" }, 14, 6, 24, 0.42f);
+            Pair("art-compare-nature", new[] { "nature.tree.a", "nature.tree.b", "nature.tree.pine", "nature.bush", "nature.gold", "nature.rock", "nature.sheep" }, 4.4f, 4, 200, 0.36f);
+        }
+
+        [Test] public void Sheet_NatureOfTheLands() => Units("art-nature-lands", new[] { "nature.tree.snow", "nature.tree.giant", "nature.tree.dead", "nature.tree.glass", "nature.bush.dry", "nature.stone", "nature.crystal", "nature.glass.a", "nature.glass.b", "nature.fern", "nature.mushroom", "nature.seedling" }, 5.2f, 5, 6, null, 200, 0.36f);
+        [Test] public void Sheet_PropsMore() => Units("art-props-more", new[] { "prop.bones", "prop.tent", "prop.glasshouse", "passage.mouth", "prop.minecart", "prop.lantern", "prop.smoke", "prop.smoke.dark", "prop.banner", "beast.giant" }, 8, 4, 5, null, 160, 0.36f);
+
+        [Test]
+        public void Sheet_Living()
+        {
+            // Buildings that walk (Liraen) and roll (Gorrak), gates half open, and both sides next to each other.
+            string[] ids = { "building.hearttree.1", "building.hearttree.1", "building.hearttree.1", "building.barracks.1", "building.barracks.1", "building.gate.1", "building.gate.1", "building.gate.1" };
+            Units("art-living", ids, 14, 6, 4, (go, i) =>
+            {
+                var m = (IArtMotion)Studio.Art; Studio.Art.SetUnitAnimation(go, Activity.Idle, 0, i == 4 || i == 2 ? Team.Enemy : Team.Player, 0);
+                if (i < 3) m.SetBuildingMotion(go, i == 0 ? BuildingMotion.Fixed : i == 1 ? BuildingMotion.Walking : BuildingMotion.Rising, i == 1 ? 0.25f : 0.5f); if (i > 4) m.SetGate(go, (i - 5) * 0.5f);
+            }, 24, 0.5f);
+        }
+
         [Test]
         public void Sheet_Poses()
         {
@@ -279,6 +320,8 @@ namespace CM.Tests.ArtTests
                 }
                 s.Look(new Vector3(0, 2.1f, -13.5f), new Vector3(0, 1.35f, 0), 27); Shots.Save(s.Camera, "art-goddess", 1920, 700);
                 s.Look(new Vector3(-4.2f, 2.40f, -1.55f), new Vector3(-4.2f, 2.40f, 0), 26); Shots.Save(s.Camera, "art-goddess-face", 1200, 1000);
+                // The same with a fine shadow grid: tells whether a line on the skin belongs to the model or to the shadow settings.
+                var pipe = GraphicsSettings.currentRenderPipeline; var far = pipe.GetType().GetProperty("shadowDistance"); object was = far.GetValue(pipe); try { far.SetValue(pipe, 12f); Shots.Save(s.Camera, "art-goddess-face-fine-shadow", 1200, 1000); } finally { far.SetValue(pipe, was); }
                 s.Look(new Vector3(-3.2f, 2.3f, -2.3f), new Vector3(-2.1f, 2.15f, 0), 34); Shots.Save(s.Camera, "art-goddess-talk", 1200, 1000);
                 s.Look(new Vector3(0, 1.75f, -3.0f), new Vector3(0, 1.75f, 0), 45); Shots.Save(s.Camera, "art-goddess-offer", 1200, 1000);
                 s.Look(new Vector3(2.1f, 1.6f, -3.2f), new Vector3(2.1f, 0.95f, 0), 45); Shots.Save(s.Camera, "art-goddess-kneel", 1200, 1000);

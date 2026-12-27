@@ -5,6 +5,7 @@
 //   -shots FOLDER    where pictures of F9 and of the script go
 //   -start S8        begins with this scene
 //   -quitAfter 15    ends the program after so many seconds
+//   -save FILE       keeps the save of the campaign in this file. Without it a script, -start, -dev and batch mode keep nothing
 //   -novoice         only captions (read by CM.Audio)
 using System;
 using System.Globalization;
@@ -25,6 +26,8 @@ namespace CM.App
         public float QuitAfter;
         /// Empty: nothing is read and nothing is kept.
         public string SettingsFile = "";
+        /// The save of the campaign. Empty: nothing is read and nothing is kept.
+        public string SaveFile = "";
         /// The program closes itself after the last scene.
         public bool QuitAtEnd;
 
@@ -46,6 +49,10 @@ namespace CM.App
             o.Dev = flat && Has("-dev") && !batch;
             // Automatic runs never touch the settings of the player.
             if (!batch && o.Script == "") o.SettingsFile = Path.Combine(Application.persistentDataPath, "settings.json");
+            // Only a normal start of the game uses the save of the player. The editor has one of its own.
+            string own = After("-save");
+            if (own != "") o.SaveFile = Path.GetFullPath(own);
+            else if (!batch && o.Script == "" && o.Start == "" && !o.Dev) o.SaveFile = Path.Combine(Application.persistentDataPath, editor ? "save-editor.bin" : "save.bin");
             o.QuitAtEnd = !editor && o.Script == "";
             return o;
         }

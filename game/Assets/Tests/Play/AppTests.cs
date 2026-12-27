@@ -55,6 +55,21 @@ namespace CM.Tests.PlayTests
             Assert.AreEqual(HandMode.Script, o.Mode); Assert.AreEqual("", o.SettingsFile, "an automatic run must not change the settings of the player");
         }
 
+        /// The save of the player is only touched by a normal start.
+        [Test]
+        public void OnlyANormalStartUsesTheRealSave()
+        {
+            string Save(bool batch, bool editor, params string[] args) => AppOptions.From(args, batch, editor).SaveFile;
+            string real = Save(false, false, "game.exe");
+            StringAssert.EndsWith("save.bin", real);
+            Assert.AreEqual(real, Save(false, false, "game.exe", "-flat"));
+            Assert.AreEqual("", Save(true, false, "game.exe")); Assert.AreEqual("", Save(false, false, "game.exe", "-script", "a.txt"));
+            Assert.AreEqual("", Save(false, false, "game.exe", "-start", "S8")); Assert.AreEqual("", Save(false, false, "game.exe", "-flat", "-dev"));
+            Assert.AreNotEqual(real, Save(false, true, "editor.exe"));
+            StringAssert.EndsWith("mine.bin", Save(true, false, "game.exe", "-script", "a.txt", "-save", "mine.bin"));
+            Assert.AreEqual("", new AppOptions().SaveFile);
+        }
+
         [UnityTest, Timeout(Limit)]
         public IEnumerator SettingsAreKeptWhilePlaying()
         {
@@ -62,7 +77,7 @@ namespace CM.Tests.PlayTests
             yield return Start(StageIds.Room, file);
             App.Services.Settings.LandHeightOffset = 0.15f;
             // The file is written by the clock of the real world, not by the time of the game.
-            for (float until = Time.realtimeSinceStartup + 4; Time.realtimeSinceStartup < until && !File.Exists(file);) yield return null;
+            for (float until = Time.realtimeSinceStartup + 10; Time.realtimeSinceStartup < until && !(File.Exists(file) && File.ReadAllText(file).Contains("0.15"));) yield return null;
             StringAssert.Contains("0.15", File.ReadAllText(file));
             Directory.Delete(Path.GetDirectoryName(file), true);
         }

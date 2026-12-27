@@ -65,7 +65,7 @@ namespace CM.Battle
             for (int i = 0; i < all.Count; i++)
             {
                 UnitView v = all[i];
-                if (!v.Alive || v.Held) continue;
+                if (!v.There && (v.Held || !v.Alive || v.Team != Team.Player)) continue;
                 V2 p = field.S.World.ToSim(v.Now);
                 Group best = null; float most = Together;
                 foreach (Group g in groups)

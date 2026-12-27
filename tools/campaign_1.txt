@@ -1,0 +1,14 @@
+# First start of the built program with a save file of its own: a war is led by the automatic player, saved in the middle, and the program closes.
+# pwsh tools/unity.ps1 -Task Campaign
+expect stage S0
+gift 3
+mission gorrak.1
+until stage ARRIVE 30
+play ARRIVE
+expect stage S12
+expect mission gorrak.1
+auto 200
+expect result running
+save
+wait 2
+shot built-campaign-saved

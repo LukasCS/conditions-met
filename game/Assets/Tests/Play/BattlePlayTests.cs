@@ -237,6 +237,7 @@ namespace CM.Tests.PlayTests
         IEnumerator BigFight()
         {
             yield return Start(StageIds.Battle);
+            App.Battle.Paused = true; yield return Models(); App.Battle.Paused = false;      // numbers from the time of building models mean nothing
             yield return Wait(2);
             V2 h = Hall;
             for (int i = 0; Sim.Units.Count < 160 && i < 400; i++)

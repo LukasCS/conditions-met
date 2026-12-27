@@ -10,7 +10,7 @@ namespace CM.Player
     /// - Grip, then trigger = SweepHeld; PinchHeld stays false then.
     /// - SkipHeld is true only after the player has held it for 1.5 s.
     /// - Poses are read from the rig at the moment of asking, so they are right also after a Blink.
-    public sealed class PlayerHands : IHands, IHandGestures
+    public sealed class PlayerHands : IHands, IHandGestures, IPeopleHands
     {
         sealed class SideState
         {
@@ -20,6 +20,12 @@ namespace CM.Player
             public bool Threw, Struck, Pressed, Used;
             public Vector3 ThrowWay;            // tracking space
             public float PressedFor;
+            // What each people does (PeopleGestures.cs). The points are in world space, taken at the moment of the gesture.
+            public StampGesture Stamp; public FingerGesture Finger; public PullUpGesture Pull; public ThrowGesture Toss; public SeedGesture Seed; public BannerGesture Banner;
+            public bool Stamped, Pulled, Tossed, Seeds, Drawing, Held;
+            public Vector3 StampAt, PullAt, SeedAt, DrawAt, BannerAt, TossWay;
+
+            public void ForgetPeople() { Stamp = default; Finger = default; Pull = default; Toss = default; Seed = default; Banner = default; Seeds = Drawing = Held = false; }
         }
 
         readonly PlayerRig rig;
@@ -35,9 +41,10 @@ namespace CM.Player
         float menuFor, skipFor;
         bool buildPalm;
 
-        /// Set by the game so that the mouse hand lies on the real ground: ray to ground point, null = no ground.
-        /// Without it the mouse uses a level plane at the height of the last Blink.
-        public Func<Ray, Vector3?> Ground { get => mouse?.Ground; set { if (mouse != null) mouse.Ground = value; } }
+        /// Set by the game so that the hands know the real ground: ray to ground point, null = no ground.
+        /// Without it the hands use a level plane at the height of the last Blink.
+        public Func<Ray, Vector3?> Ground { get => ground; set { ground = value; if (mouse != null) mouse.Ground = value; } }
+        Func<Ray, Vector3?> ground;
 
         internal PlayerHands(PlayerRig rig)
         {
@@ -85,6 +92,13 @@ namespace CM.Player
             return h.Source == HandSourceKind.Controller ? h.Sweeping : h.Tracked && sides[(int)side].Down.Sweep;
         }
 
+        public bool StampDown(Side side, out Vector3 point) { SideState s = sides[(int)side]; point = s.StampAt; return s.Stamped; }
+        public bool FingerDraws(Side side, out Vector3 point) { SideState s = sides[(int)side]; point = s.DrawAt; return s.Drawing; }
+        public bool PulledUp(Side side, out Vector3 point) { SideState s = sides[(int)side]; point = s.PullAt; return s.Pulled; }
+        public bool Threw(Side side, out Vector3 velocity) { SideState s = sides[(int)side]; velocity = s.TossWay; return s.Tossed; }
+        public bool SeedFalls(Side side, out Vector3 point) { SideState s = sides[(int)side]; point = s.SeedAt; return s.Seeds; }
+        public bool BannerHeld(Side side, out Vector3 point) { SideState s = sides[(int)side]; point = s.BannerAt; return s.Held; }
+
         Side Main => rig.Settings.LeftHanded ? Side.Left : Side.Right;
         Side Off => rig.Settings.LeftHanded ? Side.Right : Side.Left;
         PlayerHand Hand(Side side) => side == Side.Left ? left : right;
@@ -116,6 +130,10 @@ namespace CM.Player
             Hand(Off).Pose = mouse.BuildPalm ? PowerPose.PalmUp : PowerPose.None;
             m.Threw = mouse.Threw; m.Struck = mouse.Struck;
             m.ThrowWay = Quaternion.Inverse(rig.Offset.rotation) * mouse.ThrowWay;
+            // Key F: stamp, pull up and throw. Key G held: draw, sow and banner. The battle takes what belongs to its people.
+            m.Stamped = m.Pulled = mouse.Act; m.StampAt = m.PullAt = m.DrawAt = m.SeedAt = m.BannerAt = mouse.At;
+            m.Tossed = mouse.Tossed; m.TossWay = mouse.TossWay;
+            m.Seeds = m.Drawing = m.Held = mouse.Works;
             Turn = new Vector2(input.TurnDown, 0);
             HeightStep = rig.Level == ViewLevel.Human ? 0 : input.Wheel > 0 ? -1 : input.Wheel < 0 ? 1 : 0;    // wheel forward = nearer
             Move = rig.Level == ViewLevel.Human ? input.Keys : Vector2.zero;
@@ -132,7 +150,7 @@ namespace CM.Player
             Turn = Move = Vector2.zero;
             HeightStep = 0;
             MenuDown = ClearSelectionDown = false;
-            foreach (var s in sides) s.Threw = s.Struck = false;
+            foreach (var s in sides) s.Threw = s.Struck = s.Stamped = s.Pulled = s.Tossed = false;
         }
 
         void StepHand(PlayerHand hand, Pose head, float dt)
@@ -160,7 +178,7 @@ namespace CM.Player
 
         void Recognise(PlayerHand hand, SideState s, float dt)
         {
-            if (!hand.Tracked) { s.Wind = default; s.Meteor = default; s.Down = default; s.Up = default; s.Pressed = false; s.PressedFor = 0; return; }
+            if (!hand.Tracked) { s.Wind = default; s.Meteor = default; s.Down = default; s.Up = default; s.Pressed = false; s.PressedFor = 0; s.ForgetPeople(); return; }
             if (!hand.Fresh) return;        // the old picture of a hand that was just lost says nothing new
             HandFrame f = hand.Frame;
             HandSample sample = hand.Sample;
@@ -172,6 +190,7 @@ namespace CM.Player
                 if (f.Secondary) { if (!s.Pressed) { s.PressedFor = 0; s.Used = false; } s.PressedFor += dt; s.Used |= s.Threw; }
                 else if (s.Pressed && !s.Used && s.PressedFor < HandTuning.ShortPress) ClearSelectionDown = true;
                 s.Pressed = f.Secondary;
+                People(hand, s, sample, dt);
                 hand.Pose = f.Primary && hand.Side == Off ? PowerPose.PalmUp : f.Secondary || hand.Sweeping ? PowerPose.OpenPalm
                     : sample.Fist ? PowerPose.Fist : PowerPose.None;
                 return;
@@ -180,7 +199,69 @@ namespace CM.Player
             s.Struck = s.Meteor.Step(sample);
             s.Down.Step(sample);
             if (s.Up.Step(sample) && hand.Side == Main) ClearSelectionDown = true;
+            People(hand, s, sample, dt);
             hand.Pose = sample.Flat && sample.PalmUp ? PowerPose.PalmUp : sample.Flat ? PowerPose.OpenPalm : hand.GripHeld ? PowerPose.Fist : PowerPose.None;
+        }
+
+        /// The six gestures of the peoples. Only for a giant: nobody plants trees in the bedroom.
+        void People(PlayerHand hand, SideState s, HandSample sample, float dt)
+        {
+            if (rig.Level == ViewLevel.Human || rig.Blinking) { s.ForgetPeople(); return; }
+            HandFrame f = hand.Frame;
+            bool controller = hand.Source == HandSourceKind.Controller;
+            Vector3 palm = hand.Palm.position, tip = controller ? hand.PinchPoint : hand.Joint(HandJoint.IndexTip).position;
+
+            // A controller that is only carried counts as a flat hand for the stamp, and as a finger with the button B or Y held.
+            HandSample stamp = sample;
+            if (controller) stamp.Flat = !hand.GripHeld && !hand.PinchHeld && !f.Primary && !f.Secondary && f.Pinch < 0.3f;
+            stamp.Above = s.Stamp.Falling ? Above(palm) : 9;
+            s.Stamped = s.Stamp.Step(stamp, s.Struck);
+            if (s.Stamped) s.StampAt = Below(palm);
+
+            bool finger = controller ? f.Secondary && !hand.GripHeld && f.Pinch < 0.3f && s.PressedFor >= HandTuning.ShortPress && !s.Threw : f.Finger;
+            HandSample point = sample;
+            point.Above = finger ? Above(tip) : 9;
+            s.Drawing = s.Finger.Step(point, finger);
+            if (s.Drawing)
+            {
+                Vector3? drawn = Meant(tip, hand.Aim, HandTuning.FingerNear + 0.05f, point.Above);
+                s.Drawing = drawn.HasValue;          // a finger that points to the sky draws nothing
+                if (s.Drawing) { s.DrawAt = drawn.Value; s.Used = true; }
+            }
+
+            bool pulled = s.Pull.Step(sample);
+            if (s.Pull.Began) s.PullAt = Meant(tip, hand.Aim, HandTuning.ReachNear, Above(tip)) ?? Below(tip);
+            s.Pulled = pulled;
+
+            s.Tossed = s.Toss.Step(sample, hand.PinchHeld || hand.GripHeld && !hand.Sweeping, out Vector3 way);
+            if (s.Tossed) s.TossWay = rig.Offset.rotation * way;
+
+            Vector3? rub = null;
+            if (!controller) rub = Quaternion.Inverse(f.Palm.rotation) * (f.Joints[(int)HandJoint.ThumbTip].position - f.Joints[(int)HandJoint.IndexTip].position);
+            s.Seeds = s.Seed.Step(sample, rub);
+            if (s.Seeds) s.SeedAt = Below(palm);
+
+            s.Held = s.Banner.Step(sample);
+            if (s.Held) s.BannerAt = Below(palm);
+        }
+
+        /// The ground straight below a point in world space.
+        Vector3 Below(Vector3 at)
+        {
+            Vector3? hit = ground?.Invoke(new Ray(new Vector3(at.x, Mathf.Max(at.y, rig.GroundHeight) + 80, at.z), Vector3.down));
+            return hit ?? new Vector3(at.x, rig.GroundHeight, at.z);
+        }
+        /// Real metres between a point and the ground below it.
+        float Above(Vector3 at) => (at.y - Below(at).y) / rig.Scale;
+
+        /// A low hand means the ground below it, a high one the ground it points at. Null = it points at no ground.
+        Vector3? Meant(Vector3 at, Ray aim, float near, float above)
+        {
+            if (above <= near) return Below(at);
+            Vector3? hit = null;
+            if (ground != null) hit = ground(aim);
+            else if (aim.direction.y < -0.02f) hit = aim.GetPoint((rig.GroundHeight - aim.origin.y) / aim.direction.y);
+            return hit.HasValue && (hit.Value - aim.origin).magnitude < 12 * rig.Scale ? hit : null;
         }
 
         // Things that belong to both hands.

@@ -22,6 +22,7 @@ namespace CM.Battle
 
         public void Make(V2 village)
         {
+            if (field.Race != Race.Hearthfolk) return;          // the other peoples have no sheep, and their children stay at home
             for (int i = 0; i < 3; i++) Add(true, new V2(village.X + 9 + i * 1.6f, village.Z - 7 + i));
             for (int i = 0; i < 6; i++) Add(false, new V2(village.X - 14 - i % 3 * 3.1f, village.Z + 3 + i / 3 * 4f + i % 2));
         }
@@ -48,7 +49,7 @@ namespace CM.Battle
         public void Tick(float dt)
         {
             bool sky = field.S.Rig.Level == ViewLevel.Sky;
-            BuildingView hall = field.Buildings.FindKind(BuildingKind.Hall, Team.Player);
+            BuildingView hall = field.Buildings.FindRole(BuildingRole.Hall, Team.Player);
             bool danger = false;
             if (hall != null) foreach (UnitView v in field.Units.All) if (v.Team == Team.Enemy && v.Alive && (field.S.World.ToSim(v.Now) - hall.Pos).Length < 45) { danger = true; break; }
             foreach (Being b in all)

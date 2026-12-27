@@ -10,10 +10,13 @@
 //   wind 120,60 1,0              throws wind over a place in a direction
 //   gift 3                       sets the gift, for a start with -start S12
 //   go S8                        goes to a scene           play S1              does all that a player does in this scene
+//   play S10 liraen | play TITLE begin | play MISSIONS liraen.2 | play BETWEEN rest     the choices in these scenes
+//   mission liraen.1             begins a mission          save | leave | continue | restart     what the menu in the war does
 //   win | lose                   ends the war (developer)
 //   until stage S12 60           waits at most 60 s        until wood 200 60 | until units 5 60
-//   expect stage S8              expect wood > 100         (also food, gold, units, life, gift)
+//   expect stage S8              expect wood > 100         (also food, gold, units, life, gift)     expect mission liraen.1
 //   shot name                    picture into the shots folder
+// The commands for a whole war (auto, idle, follow, crowd, measure ...) stand in ScriptRunner.War.cs.
 // The first command that fails writes "CM SCRIPT FAILED" and ends the program with code 4. A good end is code 0.
 using System;
 using System.Collections;
@@ -30,7 +33,7 @@ using UnityEngine;
 
 namespace CM.App
 {
-    public sealed class ScriptRunner
+    public sealed partial class ScriptRunner
     {
         readonly GameApp app;
         readonly ScriptHands hands;
@@ -55,7 +58,7 @@ namespace CM.App
         {
             foreach (ScriptHand h in new[] { hands.LeftHand, hands.RightHand })
             {
-                h.SetPinch(false); h.SetGrip(false); h.Pose = PowerPose.None; h.Sweep = false; h.Heal = false;
+                h.SetPinch(false); h.SetGrip(false); h.Pose = PowerPose.None; h.Sweep = false; h.Heal = false; h.Finger = h.Seeds = h.Banner = null; h.PalmSpeedReal = Vector3.zero;
                 Vector3 side = S.Rig.Root.right * (h.Side == Side.Left ? -0.35f : 0.35f);
                 Vector3 p = Eyes + (side + Vector3.down * 0.75f + S.Rig.Root.forward * 0.1f) * S.Rig.Scale;
                 h.Palm = new Pose(p, Quaternion.LookRotation(S.Rig.Root.forward + Vector3.down, Vector3.up));
@@ -152,7 +155,7 @@ namespace CM.App
         }
 
         /// Does everything a player does in this scene and waits for the next one.
-        public IEnumerator Play(string id, int gift = 1)
+        public IEnumerator Play(string id, int gift = 1, string choice = null)
         {
             if (app.StageId != id) { Fail($"the scene is {app.StageId}, not {id}"); yield break; }
             switch (id)
@@ -173,9 +176,17 @@ namespace CM.App
                     for (int i = 0; i < 40 && app.StageId == id && Error == null; i++) { yield return Line(new V2(36, 110), new V2(46, 118)); yield return Wait(4); }
                     break;
                 case StageIds.Gifts: yield return Touch("gift." + gift, 1.7f); break;
-                case StageIds.Race: yield return Touch("race.hearthfolk", 1.2f); break;
+                case StageIds.Race: yield return Touch("race." + (choice ?? "hearthfolk"), 1.2f); break;
                 case StageIds.AboveTheWorld: yield return Touch("above.village"); break;
                 case StageIds.End: yield return Touch("end.rest"); break;
+                case StageIds.Title: yield return Touch("title." + (choice ?? "continue"), choice == "begin" ? 1.8f : 0.7f); break;
+                case StageIds.Missions:
+                    if (choice == "back") { yield return Touch("mission.back", 0.6f); break; }
+                    yield return Touch("campaign." + choice.Split('.')[0], 1);
+                    if (Error == null) yield return Touch("mission." + choice, 1);
+                    break;
+                case StageIds.Between: yield return Touch("between." + (choice ?? "next"), 0.7f); break;
+                case StoryStages.Won: yield return Touch("won.on", 0.7f); break;
             }
             yield return Until(() => app.StageId != id, 120, "end of " + id);
         }
@@ -361,25 +372,34 @@ namespace CM.App
                 case "wind": return Wind(Place(A(1)), Place(A(2)));
                 case "gift": S.Run.Gift = (GiftKind)(int)Number(A(1)); if (app.StageId == StageIds.Battle) app.GoTo(StageIds.Battle); return null;
                 case "go": app.GoTo(A(1)); return null;
-                case "play": return Play(A(1), w.Length > 2 ? (int)Number(w[2]) : 1);
+                case "play": return w.Length > 2 && !char.IsDigit(w[2][0]) ? Play(A(1), 1, w[2]) : Play(A(1), w.Length > 2 ? (int)Number(w[2]) : 1);
+                case "mission": S.Flow.Play(A(1)); return Wait(0.1f);
+                case "save": if (!S.Flow.Save()) Fail("it was not saved"); return null;
+                case "leave": S.Flow.Leave(); return Wait(0.1f);
+                case "restart": S.Flow.Restart(); return Wait(0.1f);
+                case "continue": S.Flow.Continue(); return Wait(0.1f);
                 case "win": SimDev.Win(Sim); return null;
                 case "lose": SimDev.Lose(Sim); return null;
                 case "shot": app.SavePicture(A(1)); return null;
                 case "until":
                 {
-                    string what = A(1), value = A(2); float limit = w.Length > 3 ? Number(w[3]) : 60;
+                    if (A(1) == "dark") return Until(() => app.Returning != null, w.Length > 2 ? Number(w[2]) : 60, "the dark after a death");
+                    if (w[1] == "back") return Until(() => app.Returning == null, w.Length > 2 ? Number(w[2]) : 60, "the return");
+                    string what = w[1], value = A(2); float limit = w.Length > 3 ? Number(w[3]) : 60;
                     if (what == "stage") return Until(() => app.StageId == value, limit, "scene " + value);
                     return Until(() => Value(what) >= Number(value), limit, what + " " + value);
                 }
                 case "expect":
                 {
+                    if (A(1) == "mission") { if (S.Run.MissionId != A(2)) Fail($"the mission is {S.Run.MissionId}, not {w[2]}"); return null; }
+                    if (A(1) == "result") { if (!Sim.Result.ToString().Equals(A(2), StringComparison.OrdinalIgnoreCase)) Fail($"the war is {Sim.Result}, not {w[2]}"); return null; }
                     if (A(1) == "stage") { if (app.StageId != A(2)) Fail($"the scene is {app.StageId}, not {w[2]}"); return null; }
                     float now = Value(w[1]), than = Number(A(3));
                     bool good = A(2) == ">" ? now > than : w[2] == "<" ? now < than : w[2] == "=" && now == than;
                     if (!good) Fail($"{w[1]} is {now}, not {w[2]} {w[3]}");
                     return null;
                 }
-                default: throw new ArgumentException("unknown command " + w[0]);
+                default: return OneOfWar(w) ?? throw new ArgumentException("unknown command " + w[0]);
             }
         }
     }

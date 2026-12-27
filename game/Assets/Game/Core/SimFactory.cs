@@ -8,7 +8,7 @@ namespace CM.Core
     /// Shortcuts for the developer keys F4 to F7 of flat mode and for tests. The game itself never calls them.
     public static class SimDev
     {
-        public static void AddResources(ISim sim, int amount) { sim.Player.Food += amount; sim.Player.Wood += amount; sim.Player.Gold += amount; }
+        public static void AddResources(ISim sim, int amount) { sim.Player.Food += amount; sim.Player.Wood += amount; sim.Player.Gold += amount; sim.Player.Stone += amount; }
         /// Returns the id of the new unit, 0 when there is no room.
         public static int Spawn(ISim sim, UnitKind kind, Team team, V2 pos) { var s = (Sim)sim; int slot = s.AddUnit(kind, team, pos); return slot < 0 ? 0 : s.U[slot].Id; }
         /// A finished building without cost. Returns its id.

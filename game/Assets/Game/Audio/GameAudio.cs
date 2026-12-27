@@ -1,4 +1,4 @@
-// The sound of the game: short sounds from their place in the world, loops, the muffled hearing of S5, and spoken lines.
+// The sound of the game: short sounds from their place in the world, loops, music, the muffled hearing of S5, and spoken lines.
 using System;
 using System.Collections.Generic;
 using CM.Contracts;
@@ -8,26 +8,18 @@ using Object = UnityEngine.Object;
 
 namespace CM.Audio
 {
-    public sealed class GameAudio : IGameAudio, IDisposable
+    public sealed class GameAudio : IGameAudio, IGameMusic, IDisposable
     {
         public const int PoolSize = 24;
         const float LoopFadeSeconds = 0.7f, MuffleSeconds = 1.2f, OpenCutoff = 22000, MuffledCutoff = 480;
         const string BedLine = "goddess.owner";     // behind this line there are only the children of the village
-
-        sealed class Voice
-        {
-            public AudioSource Source;
-            public AudioLowPassFilter Filter;
-            public string Id;
-            public Profile Profile;
-            public float Until, Started;
-        }
 
         sealed class Loop
         {
             public Voice Voice;
             public float Target, Gain;
             public bool Running;       // own note: Unity says "not playing" while the sound is paused
+            public ClipLoader Loader;  // null = the clip is there from the start
         }
 
         readonly Services services;
@@ -41,10 +33,12 @@ namespace CM.Audio
         readonly System.Random random = new System.Random(11);
         readonly AudioSource speaker;
         readonly CaptionView captions;
+        readonly GameMusic music;
 
         float now;                  // real seconds: how sounds run
         float storyNow;             // game seconds: how the story runs
-        float speakingUntil, bedUntil, muffle, muffleTarget;
+        float speakingUntil, bedUntil, stingUntil, muffle, muffleTarget;
+        float effects;              // the volume settings of this frame
         bool listenerChecked;
 
         public GameAudio(Services s)
@@ -57,6 +51,8 @@ namespace CM.Audio
             speaker.priority = 0;
             captions = new CaptionView(s, root.transform, StopVoice);
             s.Captions = captions;
+            music = new GameMusic(s, NewVoice, Muffle, v => Destroy(v.Source.gameObject));
+            effects = EffectsVolume();
             SoundBank.Prepare();
         }
 
@@ -65,13 +61,28 @@ namespace CM.Audio
         public float MuffleAmount => muffle;
         public AudioClip VoiceClip => speaker.clip;
         public GameObject Root => root;
+        public GameMusic Music => music;
+
+        // ---------------------------------------------------------------- music and volume
+
+        public void SetMusic(string theme, float war01) => music.Set(theme, war01);
+        public void StopMusic() => music.Stop();
+
+        /// Settings.Volume is the whole, the others are parts of it. A change is heard at once, also in sounds that already run.
+        float EffectsVolume() => Mathf.Clamp01(services.Settings.Volume) * Mathf.Clamp01(services.Settings.EffectsVolume);
+        float VoiceVolume() => Mathf.Clamp01(services.Settings.Volume) * Mathf.Clamp01(services.Settings.VoiceVolume);
+        float Part(Profile p) => p.Music ? Mathf.Clamp01(services.Settings.Volume) * Mathf.Clamp01(services.Settings.MusicVolume) : effects;
+
+        /// Behind a voice the music steps back. Behind the owner's line there are only the children, and "win", "lose" and
+        /// "conditions met" stand nearly alone.
+        float MusicBehind() => bedUntil > 0 ? 0 : now < stingUntil ? GameMusic.BehindSting : Speaking ? GameMusic.BehindVoice : 1;
 
         // ---------------------------------------------------------------- short sounds
 
         public void Play(string id, Vector3 position, float volume = 1f)
         {
             Profile profile = SoundBank.Get(id);
-            if (profile == null) { Warn(id); return; }
+            if (profile == null || profile.Music) { Warn(id); return; }      // a piece of music is no short sound: SetMusic
             if (lastStart.TryGetValue(id, out float last) && now - last < profile.Gap) return;
             Voice voice = Pick(id, profile);
             if (voice == null) return;
@@ -84,7 +95,8 @@ namespace CM.Audio
             source.clip = Clip(id, SoundBank.Shot(id));
             source.loop = false;
             source.pitch = 1 + profile.Jitter * ((float)random.NextDouble() * 2 - 1);
-            source.volume = Mathf.Clamp01(volume * profile.Volume);
+            voice.Asked = Mathf.Clamp01(volume * profile.Volume);
+            source.volume = voice.Asked * EffectsVolume();
             source.priority = profile.Priority;
             source.spatialBlend = profile.Spatial ? 1 : 0;
             source.transform.position = position;
@@ -92,6 +104,7 @@ namespace CM.Audio
             Muffle(voice);
             voice.Started = now;
             voice.Until = now + source.clip.length / source.pitch;
+            if (id == "win" || id == "lose" || id == "letters.tone") stingUntil = now + source.clip.length * 0.75f;
             source.Play();
         }
 
@@ -149,16 +162,22 @@ namespace CM.Audio
                 loop.Voice.Profile = profile;
                 loop.Voice.Source.loop = true;
                 loop.Voice.Source.priority = profile.Priority;
-                loop.Voice.Source.clip = Clip(id + " loop", SoundBank.Loop(id));
+                if (profile.Late) loop.Loader = new ClipLoader(id);
+                else loop.Voice.Source.clip = Clip(id + " loop", SoundBank.Loop(id));
                 loops[id] = loop;
                 loopList.Add(loop);
             }
             loop.Target = on ? Mathf.Clamp01(volume * loop.Voice.Profile.Volume) : 0;
-            if (on && !loop.Running)
+            if (on) Begin(loop);
+        }
+
+        void Begin(Loop loop)
+        {
+            if (!loop.Running && loop.Target > 0 && loop.Voice.Source.clip != null)
             {
                 // the air and the rain come slowly, a heart or a breath is there at once
-                loop.Gain = Synth.IsAmbient(id) ? 0 : loop.Target;
-                loop.Voice.Source.volume = loop.Gain;
+                loop.Gain = Synth.IsAmbient(loop.Voice.Id) ? 0 : loop.Target;
+                loop.Voice.Source.volume = loop.Gain * Part(loop.Voice.Profile);
                 Muffle(loop.Voice);
                 loop.Voice.Source.Play();
                 loop.Running = true;
@@ -170,11 +189,25 @@ namespace CM.Audio
         /// The loudness of the loop now, after fading.
         public float LoopGain(string id) => loops.TryGetValue(id, out Loop l) ? l.Gain : 0;
 
+        /// Waits until all wanted loops and the wanted music are computed. Only for tests: the game never waits.
+        public void FinishLoading()
+        {
+            foreach (Loop loop in loopList) if (loop.Loader != null) { loop.Loader.Finish(); Loaded(loop); }
+            music.FinishLoading();
+        }
+
+        void Loaded(Loop loop)
+        {
+            if (loop.Loader == null || loop.Loader.Clip == null || loop.Voice.Source.clip != null) return;
+            loop.Voice.Source.clip = loop.Loader.Clip;
+            Begin(loop);
+        }
+
         // ---------------------------------------------------------------- spoken lines
 
         public float Say(string lineId)
         {
-            string text = StoryText.Get(lineId);
+            string text = GameText.Get(lineId);
             AudioClip clip = VoiceFiles.Load(lineId);
             float seconds = clip != null ? clip.length + 0.35f : 0.06f * text.Length + 1.2f;
 
@@ -182,12 +215,14 @@ namespace CM.Audio
             speaker.clip = clip;
             if (clip != null)
             {
-                speaker.volume = Mathf.Clamp01(services.Settings.Volume);
+                speaker.volume = VoiceVolume();
                 speaker.Play();
             }
             speakingUntil = storyNow + seconds;
-            // The letters of the game are already there to read.
-            if (!lineId.StartsWith("letters.")) captions.Show(text, seconds, CaptionView.StyleOf(lineId));
+            // The letters of the game are already there to read. Without captions the words are heard; a line that has no voice is always shown.
+            bool shown = services.Settings.Captions || clip == null;
+            if (!shown) captions.Hide();
+            if (shown && !lineId.StartsWith("letters.")) captions.Show(text, seconds, CaptionView.StyleOf(lineId));
 
             if (lineId == BedLine) { bedUntil = speakingUntil; SetLoop(Synth.Children, true); }
             else EndBed();
@@ -218,11 +253,18 @@ namespace CM.Audio
             if (bedUntil > 0 && storyNow >= bedUntil) EndBed();
 
             bool muffleMoves = muffle != muffleTarget;
-            if (muffleMoves) muffle = Mathf.MoveTowards(muffle, muffleTarget, realDeltaTime / MuffleSeconds);
+            if (muffleMoves)
+            {
+                muffle = Mathf.MoveTowards(muffle, muffleTarget, realDeltaTime / MuffleSeconds);
+                foreach (Voice v in music.Voices) Muffle(v);
+            }
+            effects = EffectsVolume();
+            speaker.volume = VoiceVolume();
 
             foreach (Voice v in pool)
             {
                 if (now >= v.Until) continue;
+                v.Source.volume = v.Asked * effects;
                 if (v.Profile.Spatial) Distances(v);       // the player may have grown or shrunk
                 if (muffleMoves) Muffle(v);
             }
@@ -230,10 +272,11 @@ namespace CM.Audio
             for (int i = 0; i < loopList.Count; i++)
             {
                 Loop loop = loopList[i];
+                if (loop.Loader != null && loop.Voice.Source.clip == null) { loop.Loader.Step(); Loaded(loop); if (!loop.Running) continue; }
                 if (muffleMoves) Muffle(loop.Voice);
                 float target = bedUntil > 0 && loop.Voice.Id != Synth.Children && !loop.Voice.Profile.Inside ? 0 : loop.Target;
                 if (loop.Gain != target) loop.Gain = Mathf.MoveTowards(loop.Gain, target, realDeltaTime / LoopFadeSeconds);
-                loop.Voice.Source.volume = loop.Gain;
+                loop.Voice.Source.volume = loop.Gain * Part(loop.Voice.Profile);
                 if (loop.Gain <= 0 && loop.Target <= 0 && loop.Running)
                 {
                     loop.Voice.Source.Stop();
@@ -241,6 +284,7 @@ namespace CM.Audio
                 }
             }
 
+            music.Tick(realDeltaTime, MusicBehind());
             captions.Tick(deltaTime);
         }
 
@@ -303,6 +347,8 @@ namespace CM.Audio
         public void Dispose()
         {
             captions.Dispose();
+            music.Dispose();
+            foreach (Loop loop in loopList) loop.Loader?.Dispose();
             foreach (AudioClip clip in clips.Values) Destroy(clip);
             clips.Clear();
             Destroy(root);

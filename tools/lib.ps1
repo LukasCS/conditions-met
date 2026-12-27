@@ -19,16 +19,22 @@ $Modules = 'Player', 'World', 'Story', 'Battle', 'Art', 'Audio'
 # Assembly -> folder under Assets, and the CM assemblies it uses. In the order of compiling.
 $Assemblies = [ordered]@{
     'CM.Core'         = @{ Dir = 'Game/Core';      Uses = @() }
+    'CM.Missions'     = @{ Dir = 'Game/Core/Missions'; Uses = @('CM.Core') }
     'CM.Contracts'    = @{ Dir = 'Game/Contracts'; Uses = @('CM.Core') }
+    'CM.Save'         = @{ Dir = 'Game/App/Save';  Uses = @('CM.Core', 'CM.Contracts') }
 }
 foreach ($m in $Modules) { $Assemblies["CM.$m"] = @{ Dir = "Game/$m"; Uses = @('CM.Core', 'CM.Contracts') } }
 $allModules = @('CM.Core', 'CM.Contracts') + ($Modules | ForEach-Object { "CM.$_" })
-$Assemblies['CM.App'] = @{ Dir = 'Game/App'; Uses = $allModules }
+$Assemblies['CM.App'] = @{ Dir = 'Game/App'; Uses = $allModules + @('CM.Save', 'CM.Missions') }
 $Assemblies['CM.Editor'] = @{ Dir = 'Editor'; Uses = @('CM.Core', 'CM.Contracts') }
 $Assemblies['CM.Tests.Shared'] = @{ Dir = 'Tests/Shared'; Uses = @('CM.Core', 'CM.Contracts') }
 $Assemblies['CM.Tests.Edit.Core'] = @{ Dir = 'Tests/Edit/Core'; Uses = @('CM.Core') }
+$Assemblies['CM.Tests.Edit.Missions'] = @{ Dir = 'Tests/Edit/Missions'; Uses = @('CM.Core', 'CM.Missions') }
+$Assemblies['CM.Tests.Edit.Save'] = @{ Dir = 'Tests/Edit/Save'; Uses = @('CM.Core', 'CM.Contracts', 'CM.Save', 'CM.Tests.Shared') }
 foreach ($m in $Modules) { $Assemblies["CM.Tests.Edit.$m"] = @{ Dir = "Tests/Edit/$m"; Uses = @('CM.Core', 'CM.Contracts', "CM.$m", 'CM.Tests.Shared') } }
-$Assemblies['CM.Tests.Play'] = @{ Dir = 'Tests/Play'; Uses = $allModules + @('CM.App', 'CM.Tests.Shared') }
+$Assemblies['CM.Tests.Play'] = @{ Dir = 'Tests/Play'; Uses = $allModules + @('CM.Save', 'CM.Missions', 'CM.App', 'CM.Tests.Shared') }
+# Until Unity has compiled a new assembly once, it borrows the list of references of another one.
+$Borrow = @{ 'CM.Missions' = 'CM.Core'; 'CM.Save' = 'CM.Contracts'; 'CM.Tests.Edit.Missions' = 'CM.Tests.Edit.Core'; 'CM.Tests.Edit.Save' = 'CM.Tests.Edit.Battle' }
 
 $script:AssetsRoot = Join-Path $Game 'Assets'
 $script:Built = @{}      # assembly -> @{ Key; Dll } of this run
@@ -48,10 +54,17 @@ function Invoke-Limited([string]$Exe, [string]$Arguments, [int]$Seconds) {
     [pscustomobject]@{ Code = $code; TimedOut = -not $ended; Text = ($out.Result + $err.Result) }
 }
 
+# Folders of other assemblies inside the folder of this one (Core/Missions, App/Save), as paths below Assets.
+function Get-Nested([string]$Assembly) {
+    $dir = $Assemblies[$Assembly].Dir + '/'
+    @($Assemblies.Keys | ForEach-Object { $Assemblies[$_].Dir } | Where-Object { $_.StartsWith($dir) })
+}
+
 function Get-Sources([string]$Assembly) {
     $dir = Join-Path $script:AssetsRoot $Assemblies[$Assembly].Dir
     if (-not (Test-Path $dir)) { return @() }
-    @(Get-ChildItem $dir -Recurse -Filter *.cs -File | Sort-Object FullName)
+    $others = @(Get-Nested $Assembly | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $script:AssetsRoot $_)) + '\' })
+    @(Get-ChildItem $dir -Recurse -Filter *.cs -File | Where-Object { $f = $_.FullName; -not ($others | Where-Object { $f.StartsWith($_, 'OrdinalIgnoreCase') }) } | Sort-Object FullName)
 }
 
 function Get-TextHash([string]$Text) {
@@ -73,6 +86,7 @@ function Build-Assembly([string]$Assembly, [string[]]$UseDlls, [string[]]$UseKey
         if ($Assembly -like 'CM.Tests*') { $refs += $NUnit }
     } else {
         $file = Join-Path $RefDir "$Assembly.txt"
+        if (-not (Test-Path $file) -and $Borrow[$Assembly]) { $file = Join-Path $RefDir "$($Borrow[$Assembly]).txt" }
         if (-not (Test-Path $file)) { throw "No $file. Run once: pwsh tools/unity.ps1 -Task Setup" }
         $lines = Get-Content $file
         $defines = @($lines | Where-Object { $_ -like 'define *' } | ForEach-Object { $_.Substring(7) })

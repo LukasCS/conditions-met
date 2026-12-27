@@ -1,0 +1,101 @@
+# Second start with the same save file: go on from the title, win the war, then a look into every mission.
+expect stage TITLE
+wait 2
+shot built-campaign-title
+play TITLE continue
+expect stage S12
+expect mission gorrak.1
+wait 2
+shot built-campaign-goes-on
+auto 5400
+expect result won
+until stage WON 60
+wait 3
+shot built-campaign-won
+play WON
+expect stage BETWEEN
+mission hearth.1
+until stage ARRIVE 30
+play ARRIVE
+expect mission hearth.1
+auto 45
+follow
+wait 0.5
+shot built-mission-hearth.1
+win
+wait 1
+mission hearth.2
+until stage ARRIVE 30
+play ARRIVE
+expect mission hearth.2
+auto 45
+follow
+wait 0.5
+shot built-mission-hearth.2
+win
+wait 1
+mission liraen.1
+until stage ARRIVE 30
+play ARRIVE
+expect mission liraen.1
+auto 45
+follow
+wait 0.5
+shot built-mission-liraen.1
+win
+wait 1
+mission liraen.2
+until stage ARRIVE 30
+play ARRIVE
+expect mission liraen.2
+auto 45
+follow
+wait 0.5
+shot built-mission-liraen.2
+win
+wait 1
+mission dorrim.1
+until stage ARRIVE 30
+play ARRIVE
+expect mission dorrim.1
+auto 45
+follow
+wait 0.5
+shot built-mission-dorrim.1
+win
+wait 1
+mission dorrim.2
+until stage ARRIVE 30
+play ARRIVE
+expect mission dorrim.2
+auto 45
+follow
+wait 0.5
+shot built-mission-dorrim.2
+win
+wait 1
+mission gorrak.2
+until stage ARRIVE 30
+play ARRIVE
+expect mission gorrak.2
+auto 45
+follow
+wait 0.5
+shot built-mission-gorrak.2
+win
+wait 1
+# how long a picture takes in the built program with 160 units
+mission hearth.1
+until stage ARRIVE 30
+play ARRIVE
+wait 1
+crowd 160
+follow
+measure built-frame-hearth.1 300
+mission liraen.1
+until stage ARRIVE 30
+play ARRIVE
+wait 1
+crowd 160
+follow
+measure built-frame-liraen.1 300

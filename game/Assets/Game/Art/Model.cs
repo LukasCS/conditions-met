@@ -1,6 +1,7 @@
 // A finished model as plain data, and the step that makes scene objects out of it.
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -19,6 +20,11 @@ namespace CM.Art
         public List<Bone> Bones;                     // null = does not bend
         public Action<GameObject> After;             // last step in the scene: text, movement
         public string Under;                         // name of a bone of the parent that carries this child
+        public bool Tight;                           // the bounds are the body itself: somebody measures this model
+        public bool Joined;                          // the meshes of this model are joined by CM.World: material in uv, no detail levels
+
+        /// Seen smaller than this many points of the screen, a model shows its second list.
+        public const float Near = 330;
 
         Mesh mesh;
         Material[] materials;
@@ -97,6 +103,7 @@ namespace CM.Art
             mesh.SetVertices(Kit.Pos); mesh.SetNormals(Kit.Nor); mesh.SetColors(Kit.Col); mesh.SetUVs(0, Kit.Uv);
             if (Kit.Unit) { mesh.SetUVs(1, Kit.JointA); mesh.SetUVs(2, Kit.JointB); }
             mesh.SetUVs(3, Kit.Extra);
+            if (Joined) mesh.SetUVs(0, Kit.Packed()); else { mesh.SetUVs(4, Kit.Tex); mesh.SetUVs(5, Kit.TexN); }
             var mats = new List<Material>();
             int parts = 0;
             for (int l = 0; l < Kit.Tris.Length; l++) if (Kit.Tris[l].Count > 0) parts++;
@@ -104,11 +111,29 @@ namespace CM.Art
             for (int l = 0, s = 0; l < Kit.Tris.Length; l++)
             {
                 if (Kit.Tris[l].Count == 0) continue;
-                mesh.SetTriangles(Kit.Tris[l], s++, false);
-                mats.Add(l == 0 ? (Kit.Unit ? look.Unit : look.Painted) : l == 1 ? look.Glow : l == 2 ? look.Ghost : l == 3 ? look.Flow : look.Halo);
+                if (Kit.Far.Count == 0 || Joined) mesh.SetTriangles(Kit.Tris[l], s++, false);
+                else
+                {
+                    // One list with all levels, one after the other.
+                    var all = new List<int>(Kit.Tris[l]); foreach (var far in Kit.Far) all.AddRange(far[l]);
+                    mesh.SetTriangles(all, s++, false);
+                }
+                mats.Add(l == 0 ? (Kit.Unit ? look.Unit : look.Painted) : l == 1 ? look.Glow : l == 2 ? look.Ghost : l == 3 ? look.Flow : l == 4 ? look.Halo : look.Smoke);
+            }
+            if (Kit.Far.Count > 0 && !Joined)
+            {
+                mesh.lodCount = Kit.Far.Count + 1;
+                for (int l = 0, s = 0; l < Kit.Tris.Length; l++)
+                {
+                    if (Kit.Tris[l].Count == 0) continue;
+                    int at = 0; for (int n = 0; n <= Kit.Far.Count; n++) { int count = (n == 0 ? Kit.Tris[l] : Kit.Far[n - 1][l]).Count; mesh.SetLod(s, n, new MeshLodRange((uint)at, (uint)count), MeshUpdateFlags.DontValidateIndices); at += count; }
+                    s++;
+                }
+                // Level = bias - log2(size on the screen in points): every halving of the size takes the next list.
+                mesh.lodSelectionCurve = new Mesh.LodSelectionCurve { lodSlope = 1, lodBias = 1 + Mathf.Log(Near, 2) };
             }
             mesh.RecalculateBounds();
-            if (Kit.Unit) { var b = mesh.bounds; b.Expand(new Vector3(b.size.y, b.size.y * 0.5f, b.size.y)); mesh.bounds = b; }   // room for arms and falling
+            if (Kit.Unit && !Tight) { var b = mesh.bounds; b.Expand(new Vector3(b.size.y, b.size.y * 0.5f, b.size.y)); mesh.bounds = b; }   // room for arms and falling
             if (Bones != null)
             {
                 mesh.boneWeights = Kit.Weights.ToArray();
@@ -124,9 +149,23 @@ namespace CM.Art
 
     internal sealed class Materials
     {
-        public readonly Material Painted = New("CMPainted"), Unit = New("CMUnit"), Glow = New("CMGlow"), Ghost = New("CMGlow"), Flow = New("CMGlow"), Halo = New("CMGlow");
+        public readonly Material Painted = New("CMPainted"), Unit = New("CMUnit"), Glow = New("CMGlow"), Ghost = New("CMGlow"), Flow = New("CMGlow"), Halo = New("CMGlow"), Smoke = New("CMSmoke");
 
         public Materials() { Halo.name = "Halo"; Halo.SetFloat("_Outline", -1); Flow.name = "Flow"; Flow.SetFloat("_Flow", 1); Flow.SetFloat("_FlowSpeed", 0.9f); Ghost.name = "Ghost"; Ghost.SetFloat("_Outline", 1); Ghost.SetColor("_Color", new Color(0.55f, 0.85f, 1f, 0.9f)); }
+
+        // The painted textures are the same for everything, so the shaders read them from one global place. They are painted once in the life of the program.
+        static Task<byte[][]> baking; static Texture2DArray pictures;
+        public static void Prepare() { baking ??= Task.Run(Paintbox.Bake); }
+        /// Hands the pictures to the graphics card. Waits when they are not dry yet.
+        public static void Show()
+        {
+            if (pictures != null || !SystemInfo.supports2DArrayTextures) return;      // the start test runs without a graphics card
+            Prepare(); byte[][] all = baking.Result;
+            pictures = new Texture2DArray(Paintbox.Size, Paintbox.Size, all.Length, TextureFormat.RGBA32, true, true) { name = "CMPaint", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4, hideFlags = HideFlags.DontSave };
+            for (int i = 0; i < all.Length; i++) pictures.SetPixelData(all[i], 0, i);
+            pictures.Apply(true, true);
+            Shader.SetGlobalTexture("_CMPaint", pictures); Shader.SetGlobalFloat("_CMPaintOn", 1);
+        }
 
         static Material New(string file)
         {

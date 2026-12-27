@@ -27,7 +27,7 @@ namespace CM.Tests.ArtTests
 
         static int Triangles(GameObject go)
         {
-            int n = 0; foreach (var r in go.GetComponentsInChildren<Renderer>(true)) { Mesh m = r is SkinnedMeshRenderer s ? s.sharedMesh : r.GetComponent<MeshFilter>() ? r.GetComponent<MeshFilter>().sharedMesh : null; if (m != null) for (int i = 0; i < m.subMeshCount; i++) n += (int)(m.GetIndexCount(i) / 3); }
+            int n = 0; foreach (var r in go.GetComponentsInChildren<Renderer>(true)) { Mesh m = r is SkinnedMeshRenderer s ? s.sharedMesh : r.GetComponent<MeshFilter>() ? r.GetComponent<MeshFilter>().sharedMesh : null; if (m != null) for (int i = 0; i < m.subMeshCount; i++) n += (int)(m.GetIndexCount(i, 0) / 3); }
             return n;
         }
 
@@ -69,16 +69,85 @@ namespace CM.Tests.ArtTests
             Assert.IsEmpty(bad, string.Join("\n", bad));
         }
 
+        static readonly string[] BigUnits = { "unit.knight", "unit.ram", "unit.trebuchet", "unit.tradecart", "unit.bannerlord", "unit.stagrider", "unit.walkingtree", "unit.rootram", "unit.eldertree", "unit.boarrider", "unit.stonecaster", "unit.orecart", "unit.stonegiant", "unit.herdbeast", "unit.thunderhorn", "beast.giant" };
+
+        /// The nearest detail level. Units and buildings have more triangles than in the first version, because from the second step on (Mesh LOD) they have fewer.
         static int Limit(string id)
         {
-            if (id == "unit.avatar" || id == "unit.troll") return 2000;
-            if (id.StartsWith("unit.") || id == "prop.straw") return 900;
-            if (id.StartsWith("building.") || id == "prop.mill") return 2500;
+            if (Array.IndexOf(BigUnits, id) >= 0) return 6000;
+            if (id == "unit.avatar" || id == "unit.troll") return 5000;
+            if (id.StartsWith("unit.") || id == "prop.straw") return 3600;
+            if (id.Contains("wall.")) return 1400;
+            if (id.StartsWith("building.") || id == "prop.mill") return 7000;
+            if (id == "nature.tree.giant" || new[] { "nature.gold", "nature.stone", "nature.rock", "nature.sheep", "nature.crystal", "nature.glass.a", "nature.glass.b" }.Contains(id)) return 900;
+            if (id.StartsWith("nature.tree")) return 620;                // hundreds of them, joined by CM.World
             if (id.StartsWith("nature.")) return 400;
             if (id == "goddess.ysmere") return 25000;
-            if (id.StartsWith("hand.")) return 6000;
-            if (id == "shrine.floor") return 6000;                       // not in the table of the design: one piece, seen from close by
+            if (id.StartsWith("hand.")) return 10000; if (id == "shrine.floor") return 6000;
+            if (id == "prop.bones" || id == "prop.tent" || id == "prop.glasshouse" || id == "passage.mouth") return 5000;
             return 3000;                                                 // shrine, gifts, props
+        }
+
+        [Test]
+        public void FarModelsHaveFewTriangles()
+        {
+            var bad = new List<string>();
+            foreach (string id in Store.AllIds.Where(i => (i.StartsWith("unit.") || i.StartsWith("building.")) && Store.Find(i).Triangles > 600))
+            {
+                var m = Make(id).GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh).OrderByDescending(x => x.vertexCount).First();
+                if (m.lodCount < 3) { bad.Add(id + " has " + m.lodCount + " levels"); continue; }
+                long near = 0, far = 0; for (int s = 0; s < m.subMeshCount; s++) { near += m.GetIndexCount(s, 0); far += m.GetIndexCount(s, m.lodCount - 1); }
+                if (far * 4 > near) bad.Add($"{id}: near {near / 3}, far {far / 3}");
+            }
+            Assert.IsEmpty(bad, string.Join("\n", bad));
+        }
+
+        // ---- the second version: own models, old models, movement of buildings ----
+
+        [Test]
+        public void NoModelIsBorrowedAndTheOldOnesAreKept()
+        {
+            Assert.IsEmpty(Store.Borrowed.ToArray(), "these ids still show the model of another id");
+            string[] old = { "unit.villager", "unit.avatar", "unit.troll", "building.hall.1", "building.house.2", "building.tower.2", "nature.tree.a", "nature.sheep" };
+            foreach (string id in old) { var first = Make("first." + id); var now = Make(id); Assert.Greater(Triangles(first), 0, id); Assert.Greater(Triangles(now), Triangles(first), id + " should have become richer"); }
+        }
+
+        [Test]
+        public void BuildingsMoveAndKeepTheirSide()
+        {
+            var art = Studio.Art as IArtMotion; Assert.IsNotNull(art); var go = Make("building.hearttree.1"); var r = go.GetComponentInChildren<MeshRenderer>();
+            Studio.Art.SetUnitAnimation(go, Activity.Idle, 0, Team.Enemy, 0); uint side = r.GetShaderUserValue() >> 12 & 3; Assert.AreEqual((uint)Team.Enemy, side);
+            art.SetBuildingMotion(go, BuildingMotion.Walking, 0.5f); uint v = r.GetShaderUserValue(); Assert.AreEqual(128, v & 255); Assert.AreEqual((uint)BuildingMotion.Walking, v >> 8 & 15); Assert.AreEqual(side, v >> 12 & 3, "the side must stay");
+            art.SetBuildingMotion(go, BuildingMotion.Rising, 1); Assert.AreEqual(255, r.GetShaderUserValue() & 255); art.SetBuildingMotion(go, BuildingMotion.Fixed, 0.7f); Assert.AreEqual(0, r.GetShaderUserValue() & 0xFFF);
+            art.SetBuildingMotion(null, BuildingMotion.Walking, 0); art.SetGate(null, 1); art.SetGate(go, 1);
+        }
+
+        [Test]
+        public void MovementAndSideOfABuildingCanBeSeen()
+        {
+            var art = (IArtMotion)Studio.Art;
+            using (var s = new Studio())
+            {
+                s.Ground(new Color32(0x86, 0xB2, 0x4C, 255)); var go = s.Put("building.hearttree.1", Vector3.zero, 25); var b = go.GetComponentInChildren<MeshRenderer>().bounds; s.Look(new Vector3(0, b.max.y, -b.size.magnitude * 1.6f), b.center, 40);
+                Studio.Art.SetUnitAnimation(go, Activity.Idle, 0, Team.Player, 0); var still = Picture(s);
+                art.SetBuildingMotion(go, BuildingMotion.Walking, 0.25f); Assert.Greater(Different(still, Picture(s)), 200, "walking");
+                art.SetBuildingMotion(go, BuildingMotion.Rising, 0.5f); Assert.Greater(Different(still, Picture(s)), 200, "standing up"); art.SetBuildingMotion(go, BuildingMotion.Fixed, 0); Assert.Less(Different(still, Picture(s)), 60, "stands as before");
+                Object.DestroyImmediate(go); go = s.Put("building.barracks.1", Vector3.zero, 25); s.Look(new Vector3(0, 7, -9), new Vector3(0, 3.6f, 2), 40); Studio.Art.SetUnitAnimation(go, Activity.Idle, 0, Team.Player, 0); still = Picture(s); Studio.Art.SetUnitAnimation(go, Activity.Idle, 0, Team.Enemy, 0); Assert.Greater(Different(still, Picture(s)), 60, "cloth of the other side");
+            }
+        }
+
+        [Test]
+        public void GatesOpenAndClose()
+        {
+            var art = (IArtMotion)Studio.Art; var gates = ArtIds.All.Where(i => i.StartsWith("building.") && i.Contains("gate.")).ToArray(); Assert.GreaterOrEqual(gates.Length, 4);
+            foreach (string id in gates)
+            {
+                var go = Make(id); Transform l = go.transform.Find("leaf.l"), r = go.transform.Find("leaf.r"); Assert.IsNotNull(l, id); Assert.IsNotNull(r, id);
+                Bounds Of(Transform t) { Bounds b = default; bool first = true; foreach (var x in t.GetComponentsInChildren<MeshRenderer>()) { if (first) { b = x.bounds; first = false; } else b.Encapsulate(x.bounds); } return b; }
+                art.SetGate(go, 0); Bounds a = Of(l), c = Of(r); Assert.Less(Mathf.Abs(a.max.x - c.min.x), 0.35f, id + ": closed, but there is a gap"); float shut = Mathf.Max(a.max.z, c.max.z);
+                art.SetGate(go, 1); a = Of(l); c = Of(r); Assert.Greater(c.min.x - a.max.x, 1.2f, id + ": open, but nobody gets through"); Assert.Greater(Mathf.Max(a.max.z, c.max.z), shut + 0.5f, id + " opens towards +Z");
+                art.SetGate(go, 0); Assert.Less(Quaternion.Angle(l.localRotation, Quaternion.identity), 0.1f);
+            }
         }
 
         [Test]
@@ -233,7 +302,7 @@ namespace CM.Tests.ArtTests
 
         // ---- shaders ----
 
-        static readonly string[] Shaders = { ShaderNames.Painted, ShaderNames.Unit, ShaderNames.Land, ShaderNames.Water, ShaderNames.Glow, ShaderNames.Sky };
+        static readonly string[] Shaders = { ShaderNames.Painted, ShaderNames.Unit, ShaderNames.Land, ShaderNames.Water, ShaderNames.Glow, ShaderNames.Sky, "CM/Smoke" };
 
         [Test]
         public void ShadersHaveTheStereoParts()
@@ -271,8 +340,8 @@ namespace CM.Tests.ArtTests
             using (var s = new Studio())
             {
                 s.Look(Vector3.up, new Vector3(0, 1.3f, 1), 60); var sky = Picture(s); Assert.Greater(sky.Select(c => c.r << 16 | c.g << 8 | c.b).Distinct().Count(), 20, "the sky is one plain colour, so it is not drawn");
-                int x = 0; foreach (string id in Store.AllIds) { s.Put(id, new Vector3(x % 14 * 14 - 91, 0, x / 14 * 14)); x++; }
-                s.Look(new Vector3(0, 70, -70), new Vector3(0, 0, 45), 60); var t = Shots.Take(s.Camera, 1600, 1000);
+                int x = 0; foreach (string id in Store.AllIds) { s.Put(id, new Vector3(x % 16 * 14 - 105, 0, x / 16 * 14)); x++; }
+                s.Look(new Vector3(0, 95, -80), new Vector3(0, 0, 85), 62); var t = Shots.Take(s.Camera, 1600, 1000);
                 try { foreach (Color32 c in t.GetPixels32()) Assert.IsFalse(c.r > 225 && c.g < 30 && c.b > 225, "magenta"); } finally { Object.DestroyImmediate(t); }
             }
         }

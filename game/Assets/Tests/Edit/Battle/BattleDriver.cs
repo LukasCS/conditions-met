@@ -18,9 +18,10 @@ namespace CM.Tests.BattleTests
         public readonly Queue<Command> Seen = new Queue<Command>();
         Command last;
 
-        public BattleDriver(GiftKind gift = GiftKind.None, Services services = null, int life = 1)
+        public BattleDriver(GiftKind gift = GiftKind.None, Services services = null, int life = 1, string mission = null)
         {
             S = services ?? Fakes.Make();
+            if (mission != null) { S.Run.MissionId = mission; S.Run.Race = MissionBook.Of(mission).Race; }
             S.Run.Gift = gift; S.Run.Life = life;
             Hands = (FakeHands)S.Hands;
             // Both hands lie still in front of the player and point to the sky.
@@ -50,6 +51,7 @@ namespace CM.Tests.BattleTests
                 if (Stage.LastCommand != null && Stage.LastCommand != last) { last = Stage.LastCommand; Seen.Enqueue(last); }
                 foreach (FakeHand h in new[] { Left, Right }) { h.PinchDown = h.PinchUp = false; }
                 Hands.Wind = null; Hands.Meteor = null; Hands.ClearSelectionDown = false;
+                Hands.Stamp = Hands.Pull = Hands.Throw = null; Hands.MenuDown = false;
             }
         }
 
@@ -70,7 +72,27 @@ namespace CM.Tests.BattleTests
         public UnitState First(UnitKind kind) => Sim.Units.First(u => u.Kind == kind);
         public UnitState Unit(int id) => Sim.Units.FirstOrDefault(u => u.Id == id);
         public NodeState NearestTree(V2 p) => Sim.Nodes.Where(n => n.Kind == ResourceKind.Wood && n.Amount > 0).OrderBy(n => (n.Pos - p).Length).First();
-        public V2 Hall => Sim.Buildings.First(b => b.Kind == BuildingKind.Hall).Pos;
+        public V2 Hall => Sim.Heart;
+        public Command[] All(CommandType type) => Seen.Where(c => c.Type == type).ToArray();
+
+        /// Open ground without trees and houses, at least this far from the Hall.
+        public V2 Open(float from, float room = 5)
+        {
+            for (float r = from; r < 110; r += 2)
+            for (float a = 0; a < 6.28f; a += 0.25f)
+            {
+                var p = new V2(Hall.X + Mathf.Cos(a) * r, Hall.Z + Mathf.Sin(a) * r);
+                if (IsOpen(p, room)) return p;
+            }
+            throw new Exception("no open ground");
+        }
+        public bool IsOpen(V2 p, float room)
+        {
+            if (p.X < 8 || p.Z < 8 || p.X > 248 || p.Z > 248) return false;
+            for (float a = 0; a < 6.28f; a += 0.7f) if (!Sim.Map.Walkable(new V2(p.X + Mathf.Cos(a) * room, p.Z + Mathf.Sin(a) * room))) return false;
+            return Sim.Map.Walkable(p) && !Sim.Nodes.Any(n => n.Amount > 0 && (n.Pos - p).Length < room) && !Sim.Buildings.Any(b => (b.Pos - p).Length < room + Rules.Of(b.Kind).Size * 0.75f) && !Sim.Units.Any(u => (u.Pos - p).Length < room);
+        }
+        public void Pinch(FakeHand h, Item item) { h.Aim = new Ray(Eyes, (item.At - Eyes).normalized); h.PinchPoint = item.At; Frames(2); Down(h); Frames(1); }
         public string Note(Side side) => Stage.Field.Notes[(int)side].Text;
 
         /// Free, level grass near the Hall for this building.

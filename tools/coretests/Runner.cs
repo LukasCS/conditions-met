@@ -1,4 +1,4 @@
-// Runs the NUnit tests of CM.Core without Unity. Started by tools/check.ps1 -Core.
+// Runs the NUnit tests of CM.Core or CM.Missions without Unity. Started by tools/check.ps1 -Core or -Missions.
 // Arguments: test dll, result xml, optional part of a test name.
 using System;
 using System.Collections.Generic;
@@ -47,7 +47,7 @@ static class Runner
         var listener = new Listener();
         var result = runner.Run(listener, args.Length > 2 && args[2] != "" ? new NameFilter(args[2]) : TestFilter.Empty);
         File.WriteAllText(args[1], result.ToXml(true).OuterXml);
-        Out.WriteLine($"Core tests: {listener.Passed} passed, {listener.Failed} failed, {listener.Other} other, {result.Duration:0.0} s");
+        Out.WriteLine($"Tests: {listener.Passed} passed, {listener.Failed} failed, {listener.Other} other, {result.Duration:0.0} s");
         if (result.ResultState.Status == TestStatus.Failed && listener.Failed == 0) { Out.WriteLine(result.Message); return 2; }
         return listener.Failed > 0 ? 2 : listener.Passed == 0 ? 3 : 0;
     }

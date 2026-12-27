@@ -121,6 +121,7 @@ namespace CM.Tests.WorldTests
             foreach (var (eye, pitch, fov) in new[] { (new Vector3(66, 33, 26), 34f, 100f), (new Vector3(128, 130, 20), 38f, 100f), (new Vector3(66, 15, 40), 20f, 100f), (new Vector3(30, 9.7f, 118), 5f, 100f) })
                 for (int yaw = 0; yaw < 360; yaw += 45)
                 {
+                    world.Nodes.Look(eye);          // trees near this eye are finer
                     rig.Head.position = eye; rig.Head.rotation = Quaternion.Euler(pitch, yaw, 0); rig.Camera.fieldOfView = fov; rig.Camera.aspect = 1;
                     var planes = GeometryUtility.CalculateFrustumPlanes(rig.Camera);
                     int seen = 0, draws = 0;
@@ -136,7 +137,7 @@ namespace CM.Tests.WorldTests
                 }
             Debug.Log(report + $"\n  worst view with shadows: {worst} triangles, {worstDraws} draws");
             Assert.LessOrEqual(worst, 850000, "the world leaves too little for people and houses (limit of the game: 1.2 million)");
-            Assert.LessOrEqual(worstDraws, 330, "the world leaves too few draw calls (limit of the game: 600)");
+            Assert.LessOrEqual(worstDraws, 150, "the world leaves too few draw calls (limit of the game: 600)");
         }
 
         [Test]
@@ -144,16 +145,15 @@ namespace CM.Tests.WorldTests
         {
             world.SetFading(0.5f); Run(5);
             world.SetNodes(sim.Nodes);
-            long before = System.GC.GetAllocatedBytesForCurrentThread();
             var clock = System.Diagnostics.Stopwatch.StartNew();
             for (int i = 0; i < 300; i++) { world.SetNodes(sim.Nodes); world.Weather.Tick(0.011f, rig); world.Fading.Tick(0.011f); world.Nodes.Tick(0.011f); }
             double ms = clock.Elapsed.TotalMilliseconds / 300;
-            long memory = System.GC.GetAllocatedBytesForCurrentThread() - before;
+            int made = Garbage.Count(() => { for (int i = 0; i < 300; i++) { world.SetNodes(sim.Nodes); world.Weather.Tick(0.011f, rig); world.Fading.Tick(0.011f); world.Nodes.Tick(0.011f); world.Life.Tick(0.011f, rig); } });
             clock.Restart();
             for (int i = 0; i < 300; i++) world.Life.Tick(0.011f, rig);
-            Debug.Log($"CM WORLD tick {ms:0.000} ms + life {clock.Elapsed.TotalMilliseconds / 300:0.000} ms, memory {memory / 300} bytes for each frame");
+            Debug.Log($"CM WORLD tick {ms:0.000} ms + life {clock.Elapsed.TotalMilliseconds / 300:0.000} ms, {made} allocations in 300 frames");
             world.SetFading(0);
-            Assert.Less(memory / 300, 100);
+            Assert.Less(made, 300, "garbage in every frame");
             Assert.Less(ms, 1.5);
         }
 

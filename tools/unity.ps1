@@ -10,6 +10,8 @@ and stops only the Unity process that it started itself. No window, no sound.
   pwsh tools/unity.ps1 -Task Setup | Build | Smoke  settings and TextMeshPro files | Windows build | start the build without a window
   pwsh tools/unity.ps1 -Task Script                 plays tools/full_story.txt in the build, without a window and without sound;
                                                     pictures go to artifacts/shots/built-*.png
+  pwsh tools/unity.ps1 -Task Campaign               the same with tools/campaign_1.txt, then a second start of the build with tools/campaign_2.txt:
+                                                    saved in the middle of a war, closed, gone on, won; then a look into all eight missions
   pwsh tools/unity.ps1 -Task All                    Core, Setup, Edit, Play, Build, one line of result for each
 
   -Filter Name       only tests with this name (Unity's -testFilter: full name or regular expression)
@@ -20,8 +22,8 @@ Pictures of tests: artifacts/shots/. Exit code 0 = good.
 A turn can take longer than ten minutes when there is a queue: run it in the background and read the output later.
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('Setup', 'Edit', 'Play', 'Build', 'Smoke', 'Script', 'All')][string]$Task,
-    [ValidateSet('', 'Core', 'Player', 'World', 'Story', 'Battle', 'Art', 'Audio', 'App')][string]$Module = '',
+    [Parameter(Mandatory)][ValidateSet('Setup', 'Edit', 'Play', 'Build', 'Smoke', 'Script', 'Campaign', 'All')][string]$Task,
+    [ValidateSet('', 'Core', 'Missions', 'Save', 'Player', 'World', 'Story', 'Battle', 'Art', 'Audio', 'App')][string]$Module = '',
     [string]$Filter = '',
     [int]$WaitMinutes = 60
 )
@@ -55,7 +57,7 @@ function Clear-OldTurn {
     Remove-Item $TurnFile -ErrorAction Ignore
 }
 
-function Invoke-Unity([string]$Name, [string]$Project, [string]$Arguments, [int]$Minutes) {
+function Invoke-Unity([string]$Name, [string]$Project, [string]$Arguments, [int]$Minutes, [string]$Result = '') {
     $log = Join-Path $Artifacts "$Name.log"
     Remove-Item $log -ErrorAction Ignore
     $line = "-batchmode -projectPath `"$Project`" $Arguments -logFile `"$log`""
@@ -65,19 +67,23 @@ function Invoke-Unity([string]$Name, [string]$Project, [string]$Arguments, [int]
     try { $p.PriorityClass = 'BelowNormal' } catch { }
     @{ Unity = $p.Id; Start = $p.StartTime.Ticks; Until = (Get-Date).AddMinutes($Minutes).ToString('o'); Task = $Name } | ConvertTo-Json | Set-Content $TurnFile
     try {
-        $ended = $p.WaitForExit($Minutes * 60000)
+        # Unity sometimes writes all results and then never ends. Two minutes after the result file it is stopped, and the line of the result says so.
+        $end = (Get-Date).AddMinutes($Minutes); $hung = $false
+        while (-not ($ended = $p.WaitForExit(2000)) -and (Get-Date) -lt $end) {
+            if ($Result -and (Test-Path $Result) -and ((Get-Date) - (Get-Item $Result).LastWriteTime).TotalSeconds -gt 120) { $hung = $true; break }
+        }
         if (-not $ended) { Stop-OwnUnity $p.Id }
     } finally {
         if (-not $p.HasExited) { Stop-OwnUnity $p.Id }      # Ctrl+C
         Remove-Item $TurnFile -ErrorAction Ignore
     }
-    $code = if ($ended) { $p.ExitCode } else { 124 }
+    $code = if ($ended) { $p.ExitCode } elseif ($hung) { 0 } else { 124 }
     $problems = @()
     if (Test-Path $log) {
         $problems = @(Select-String -Path $log -Pattern 'error CS\d+', 'Shader error in', '^CM .*FAILED', 'Missing OpenXR', 'No valid Unity Editor license', 'another Unity instance', 'Scripts have compiler errors' |
             ForEach-Object { $_.Line.Trim() } | Select-Object -Unique -First 25)
     }
-    [pscustomobject]@{ Code = $code; Log = $log; Problems = $problems; Seconds = [int]$clock.Elapsed.TotalSeconds }
+    [pscustomobject]@{ Code = $code; Log = $log; Problems = $problems; Hung = $hung; Seconds = [int]$clock.Elapsed.TotalSeconds }
 }
 
 $script:Results = [Collections.Generic.List[string]]::new()
@@ -104,7 +110,7 @@ function Invoke-Tests([string]$Platform, [string]$Project, [string]$Name, [strin
     $arguments = "-runTests -testPlatform $Platform -testResults `"$xml`""
     if ($AssemblyNames) { $arguments += " -assemblyNames $AssemblyNames" }
     if ($Filter) { $arguments += " -testFilter `"$Filter`"" }
-    $r = Invoke-Unity $Name $Project $arguments $Minutes
+    $r = Invoke-Unity $Name $Project $arguments $Minutes $xml
     if (-not (Test-Path $xml)) {
         $r.Problems | ForEach-Object { Write-Host "  $_" }
         Add-Result $Name $false "exit $($r.Code), $($r.Seconds) s, no test result, see $($r.Log)"
@@ -119,7 +125,8 @@ function Invoke-Tests([string]$Platform, [string]$Project, [string]$Name, [strin
     }
     $r.Problems | Where-Object { $_ -like 'Shader error*' } | ForEach-Object { Write-Host "  $_" }
     $ok = $r.Code -eq 0 -and [int]$run.passed -gt 0 -and [int]$run.failed -eq 0
-    Add-Result $Name $ok "exit $($r.Code), $($r.Seconds) s, $($run.passed) of $($run.total) tests passed, $xml"
+    $exit = if ($r.Hung) { 'did not end after its results and was stopped' } else { "exit $($r.Code)" }
+    Add-Result $Name $ok "$exit, $($r.Seconds) s, $($run.passed) of $($run.total) tests passed, $xml"
     $ok
 }
 
@@ -145,6 +152,11 @@ function Update-Iso([string]$Wanted) {
     $script:AssetsRoot = Join-Path $IsoGame 'Assets'
     $script:Built = @{}
     $goodDir = Join-Path $Artifacts 'good'
+    # A folder of another assembly inside this one is neither copied nor deleted with it.
+    function Skip-Nested([string]$Assembly) {
+        $nested = @(Get-Nested $Assembly)
+        if ($nested.Count) { '/XD'; $nested | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $script:AssetsRoot $_)); [IO.Path]::GetFullPath((Join-Path $goodDir $_)) } }
+    }
     foreach ($a in $Assemblies.Keys) {
         $dir = $Assemblies[$a].Dir
         $isTest = $a -like 'CM.Tests.Edit*' -or $a -eq 'CM.Tests.Play'
@@ -154,7 +166,7 @@ function Update-Iso([string]$Wanted) {
         }
         $r = Resolve-Assembly $a @($Assemblies.Keys)      # here every error counts: nothing is replaced by an old dll
         if ($r.Ok) {
-            if ($own -notcontains $a) { Copy-Tree (Join-Path $script:AssetsRoot $dir) (Join-Path $goodDir $dir) @('/MIR') }
+            if ($own -notcontains $a) { Copy-Tree (Join-Path $script:AssetsRoot $dir) (Join-Path $goodDir $dir) (@('/MIR') + (Skip-Nested $a)) }
             continue
         }
         if ($own -contains $a -and (-not $r.Assembly -or $r.Assembly -eq $a)) {
@@ -164,7 +176,7 @@ function Update-Iso([string]$Wanted) {
         if (-not (Test-Path $old)) { Write-Host $r.Text; Add-Result "$Task-$Module" $false "$a does not compile and has no good version yet"; return $false }
         Write-Host "WARNING: $a does not compile at the moment (not your package). Its last good version is used. First error:"
         Write-Host ('  ' + (($r.Text -split "`n") | Where-Object { $_ -match 'error' } | Select-Object -First 1))
-        Copy-Tree $old (Join-Path $script:AssetsRoot $dir) @('/MIR')
+        Copy-Tree $old (Join-Path $script:AssetsRoot $dir) (@('/MIR') + (Skip-Nested $a))
         $script:Built.Remove($a)
         $r = Resolve-Assembly $a @($Assemblies.Keys)
         if (-not $r.Ok) { Write-Host $r.Text; Add-Result "$Task-$Module" $false "the last good version of $a does not compile with the present contracts"; return $false }
@@ -186,20 +198,21 @@ function Invoke-Smoke {
 }
 
 # In batch mode Unity shows no window. Should there be one all the same, the game is stopped at once.
-function Invoke-Script {
+function Invoke-Script([string]$Name = 'Script', [string]$File = 'full_story.txt', [string]$Save = '', [int]$Limit = 420) {
     $exe = Join-Path $Root 'build/ConditionsMet.exe'
-    $log = Join-Path $Artifacts 'script.log'
-    if (-not (Test-Path $exe)) { Add-Result 'Script' $false 'no build'; return }
+    $log = Join-Path $Artifacts "$($Name.ToLower()).log"
+    if (-not (Test-Path $exe)) { Add-Result $Name $false 'no build'; return }
     Remove-Item $log -ErrorAction Ignore
     $shots = Join-Path $Artifacts 'shots'
     # Unity asks the headset software which graphics card it wants before any code of the game runs. This run must not reach it:
     # with a file that does not exist nothing is found. Lines with [XR] in the log are about that and are no fault.
     $env:XR_RUNTIME_JSON = Join-Path $Artifacts 'no-headset.json'
+    $keep = if ($Save) { ' -save "' + $Save + '"' } else { '' }
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $p = Start-Process $exe -ArgumentList "-batchmode -script `"$PSScriptRoot/full_story.txt`" -shots `"$shots`" -logFile `"$log`"" -PassThru -WindowStyle Hidden
+    $p = Start-Process $exe -ArgumentList "-batchmode -script `"$PSScriptRoot/$File`" -shots `"$shots`"$keep -logFile `"$log`"" -PassThru -WindowStyle Hidden
     $null = $p.Handle
     $window = $false
-    while (-not $p.HasExited -and $clock.Elapsed.TotalSeconds -lt 420) {
+    while (-not $p.HasExited -and $clock.Elapsed.TotalSeconds -lt $Limit) {
         $p.Refresh()
         if (-not $p.HasExited -and $p.MainWindowHandle -ne 0) { $window = $true; break }
         Start-Sleep -Milliseconds 250
@@ -211,7 +224,7 @@ function Invoke-Script {
     $done = [bool](Select-String -Path $log -Pattern '^CM SCRIPT DONE' -Quiet -ErrorAction Ignore)
     $stages = @(Select-String -Path $log -Pattern '^CM STAGE (\S+)' -ErrorAction Ignore | ForEach-Object { $_.Matches[0].Groups[1].Value }) -join ' '
     $note = if ($window) { 'a window appeared, stopped' } else { "stages: $stages" }
-    Add-Result 'Script' ($done -and -not $window -and $p.ExitCode -eq 0 -and $bad.Count -eq 0) "exit $($p.ExitCode), $([int]$clock.Elapsed.TotalSeconds) s, $note"
+    Add-Result $Name ($done -and -not $window -and $p.ExitCode -eq 0 -and $bad.Count -eq 0) "exit $($p.ExitCode), $([int]$clock.Elapsed.TotalSeconds) s, $note"
 }
 
 if ($Module -and $Task -notin 'Edit', 'Play') { throw '-Module works only with -Task Edit or Play' }
@@ -221,6 +234,8 @@ if ($Module -and $Module -ne 'App' -and $Task -eq 'Play') { throw 'Only App has 
 if ($Task -eq 'All') {
     & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot/check.ps1" -Core -TimeLimit 90
     Add-Result 'Core' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
+    & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot/check.ps1" -Missions -TimeLimit 90
+    Add-Result 'Missions' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
 }
 
 $mutex = [Threading.Mutex]::new($false, 'Global\ConditionsMetUnity')
@@ -249,11 +264,18 @@ try {
             if (Invoke-Method 'setup' 'Setup.Run' 10 '^CM SETUP DONE') { $null = Invoke-Method 'text' 'Setup.Text' 5 '^CM TEXT DONE' }
             Save-References
         }
-        if ($Task -in 'Edit', 'All') { $null = Invoke-Tests 'EditMode' $Game 'edit' '' 12 }
-        if ($Task -in 'Play', 'All') { $null = Invoke-Tests 'PlayMode' $Game 'play' '' 12 }
-        if ($Task -in 'Build', 'All') { $null = Invoke-Method 'build' 'Build.Windows' 9 '^CM BUILD Succeeded' }
+        if ($Task -in 'Edit', 'All') { $null = Invoke-Tests 'EditMode' $Game 'edit' '' 40 }
+        if ($Task -in 'Play', 'All') { $null = Invoke-Tests 'PlayMode' $Game 'play' '' 60 }
+        if ($Task -in 'Build', 'All') { $null = Invoke-Method 'build' 'Build.Windows' 30 '^CM BUILD Succeeded' }
         if ($Task -in 'Smoke', 'All') { Invoke-Smoke }
         if ($Task -in 'Script', 'All') { Invoke-Script }
+        if ($Task -in 'Campaign', 'All') {
+            $save = Join-Path $Artifacts "campaign-test/save.bin"       # never the save of the player
+            New-Item -ItemType Directory -Force (Split-Path $save) | Out-Null
+            Get-ChildItem (Split-Path $save) -Filter 'save.bin*' -File | Remove-Item
+            Invoke-Script 'Campaign1' 'campaign_1.txt' $save 400
+            Invoke-Script 'Campaign2' 'campaign_2.txt' $save 900
+        }
     }
 } finally {
     if ($mine) { $mutex.ReleaseMutex() }

@@ -36,7 +36,7 @@ namespace CM.Tests.BattleTests
         }
     }
 
-    public class BattlePictures
+    public partial class BattlePictures
     {
         BattleDriver d;
         HandView leftView, rightView;
@@ -46,7 +46,7 @@ namespace CM.Tests.BattleTests
         static object Call(string type, string assembly, params object[] arguments) =>
             Type.GetType(type + ", " + assembly, true).GetMethod("Create", BindingFlags.Public | BindingFlags.Static).Invoke(null, arguments);
 
-        void Begin(GiftKind gift = GiftKind.None)
+        void Begin(GiftKind gift = GiftKind.None, string mission = null)
         {
             Services s = Fakes.Make();
             s.Art = new HandsUntilReady((IArt)Call("CM.Art.ArtFactory", "CM.Art"));
@@ -55,7 +55,7 @@ namespace CM.Tests.BattleTests
             s.Rig.Camera.clearFlags = CameraClearFlags.Skybox;
             s.Rig.Camera.fieldOfView = 70;
             s.Rig.Camera.allowHDR = false;
-            d = new BattleDriver(gift, s);
+            d = new BattleDriver(gift, s, mission == null ? 1 : 2, mission);
             if (UnityEngine.Object.FindObjectsByType<Light>().Length == 0)
             {
                 sun = new GameObject("Sun"); var l = sun.AddComponent<Light>(); l.type = LightType.Directional; l.shadows = LightShadows.Soft;
@@ -129,7 +129,7 @@ namespace CM.Tests.BattleTests
             d.Left.Palm = new Pose(at, up);
             GhostHand own = Shown(d.Left, g => g.PalmAt(at, up, 0, 0.7f));
             d.Seconds(0.6f);
-            Item house = d.Stage.Field.Items[1];
+            Item house = d.Stage.Palm.ItemOf("house");
             d.Right.Aim = new Ray(d.Eyes, (house.At - d.Eyes).normalized); d.Frames(20);
             Shot("04-palm");
             d.Down(d.Right); d.Frames(1); d.Hands.BuildPalmOpen = false; own.Tracked = false;

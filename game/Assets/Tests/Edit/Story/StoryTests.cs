@@ -390,21 +390,25 @@ namespace CM.Tests.StoryTests
             Assert.Greater(seconds, 3); Assert.Less(seconds, 7.5f);
         }
 
+        /// Each banner can be taken with one second of the hand, and leads to the first mission of its people.
         [Test]
-        public void OtherRacesAreLater()
+        public void EachPeopleCanBeTaken([Values] Race race)
         {
             var stage = Stage(StageIds.Race);
             bot.Enter(stage);
-            bot.S.Run.Race = Race.Hearthfolk;
-            foreach (string id in new[] { "race.liraen", "race.dorrim", "race.gorrak" }) { Assert.IsTrue(bot.Take(id, 1.4f), id); Assert.IsFalse(stage.Done); }
-            Assert.AreEqual(3, bot.Audio.Played.Count(x => x == "ui.refuse"));
-            Assert.AreEqual(3, Object.FindObjectsByType<TextMeshPro>(FindObjectsInactive.Exclude).Count(t => t.text == "later"));
+            string id = "race." + race.ToString().ToLowerInvariant();
+            Assert.IsTrue(bot.Take(id, 0.6f), id);
+            bot.Run(1);
+            Assert.IsFalse(stage.Done, "letting go early takes nothing");
+            Assert.AreEqual(0, Object.FindObjectsByType<TextMeshPro>(FindObjectsInactive.Exclude).Count(t => t.text == "later"));
             foreach (RaceInfo r in RaceText.All)
                 foreach (string words in new[] { r.Name, r.Kind, r.Campaign })
                     Assert.AreEqual(1, Object.FindObjectsByType<TextMeshPro>(FindObjectsInactive.Exclude).Count(t => t.text == words), words);
-            Assert.IsTrue(bot.Take("race.hearthfolk", 1.2f));
+            Assert.IsTrue(bot.Take(id, 1.2f));
             Assert.GreaterOrEqual(bot.Until(() => stage.Done, 10), 0);
-            Assert.AreEqual(Race.Hearthfolk, bot.S.Run.Race);
+            Assert.AreEqual(race, bot.S.Run.Race);
+            Assert.AreEqual(Peoples.MissionId(race, 1), bot.S.Run.MissionId);
+            Assert.AreEqual(0, bot.Audio.Played.Count(x => x == "ui.refuse"));
         }
 
         [Test]
@@ -490,6 +494,12 @@ namespace CM.Tests.StoryTests
                 {
                     Assert.IsFalse(stage.Done, "the gift must be chosen");
                     Assert.IsTrue(bot.Take("gift.2", 1.7f, 2), "the choice is there at once");
+                    bot.Until(() => stage.Done, 60);
+                }
+                if (stage.Id == StageIds.Race)
+                {
+                    Assert.IsFalse(stage.Done, "the people must be chosen");
+                    Assert.IsTrue(bot.Take("race.hearthfolk", 1.2f, 2), "the choice is there at once");
                     bot.Until(() => stage.Done, 60);
                 }
                 Assert.IsTrue(stage.Done, stage.Id);

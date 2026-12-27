@@ -15,9 +15,18 @@ namespace CM.Contracts
 
         public static readonly IReadOnlyList<string> Story = new[]
             { Fitting, Room, TenYears, Update, Drink, HeartAttack, Dark, Letters, Goddess, Gifts, Race, AboveTheWorld, End };
+
+        // Second build. Package 26 makes these scenes in new files of CM.Story. They are not part of Story: that order is the owner's.
+        /// The first thing when a save exists: go on, or begin again.
+        public const string Title = "TITLE";
+        /// Choice of campaign and mission, in the real world at the shrine. Never a map on a table.
+        public const string Missions = "MISSIONS";
+        /// Between two missions.
+        public const string Between = "BETWEEN";
+        public static readonly IReadOnlyList<string> Later = new[] { Title, Missions, Between };
     }
 
-    /// Model ids for IArt.Create. Every building has ".1" (Hearth Age) and ".2" (Banner Age), also when both look the same.
+    /// Model ids for IArt.Create. An id without an own model gets the model of StandIns, never a magenta box.
     /// Hands: the created object has 26 child objects (at any depth) with the names of HandJoint. HandView moves them.
     public static class ArtIds
     {
@@ -35,44 +44,27 @@ namespace CM.Contracts
 
         public static string Gift(GiftKind gift) => "gift." + (int)gift;
 
-        public static string Unit(UnitKind kind)
-        {
-            switch (kind)
-            {
-                case UnitKind.Villager: return "unit.villager";
-                case UnitKind.Swordsman: return "unit.swordsman";
-                case UnitKind.Spearman: return "unit.spearman";
-                case UnitKind.Archer: return "unit.archer";
-                case UnitKind.Rider: return "unit.rider";
-                case UnitKind.Avatar: return "unit.avatar";
-                case UnitKind.Skrit: return "unit.skrit";
-                case UnitKind.Slinger: return "unit.slinger";
-                case UnitKind.GorrakWarrior: return "unit.gorrak";
-                case UnitKind.FangRider: return "unit.fangrider";
-                case UnitKind.Troll: return "unit.troll";
-                default: return "unit.unknown";
-            }
-        }
+        public static string Unit(UnitKind kind) => Peoples.Of(kind)?.ArtId ?? "unit.unknown";
 
-        public static string Building(BuildingKind kind, int age)
+        /// Every building has three looks: ".1" Hearth Age, ".2" Banner Age, ".3" Stone Crown and Everbanner Age.
+        public static string Building(BuildingKind kind, int age) => (Peoples.Of(kind)?.ArtId ?? "building.unknown") + (age >= 3 ? ".3" : age == 2 ? ".2" : ".1");
+
+        /// New in the second build, beside the units and buildings.
+        static readonly string[] New =
         {
-            string name;
-            switch (kind)
-            {
-                case BuildingKind.Hall: name = "hall"; break;
-                case BuildingKind.House: name = "house"; break;
-                case BuildingKind.Storehouse: name = "storehouse"; break;
-                case BuildingKind.Farm: name = "farm"; break;
-                case BuildingKind.Barracks: name = "barracks"; break;
-                case BuildingKind.ArcheryRange: name = "range"; break;
-                case BuildingKind.Stable: name = "stable"; break;
-                case BuildingKind.Watchtower: name = "tower"; break;
-                case BuildingKind.WarTotem: name = "totem"; break;
-                case BuildingKind.EnemyHut: name = "hut"; break;
-                default: name = "unknown"; break;
-            }
-            return "building." + name + (age >= 2 ? ".2" : ".1");
-        }
+            // things of the rules
+            "nature.stone", "nature.seedling", "prop.seed", "prop.boulder", "prop.bolt", "prop.thorn", "prop.banner", "prop.gateleaf",
+            "passage.mouth",                      // both ends of a tunnel or cave way, 4 m wide, opens towards +Z
+            "beast.giant",                        // the great beast that carries a building of the Gorrak on its back. Child "back" = where the building stands
+            "root.feet",                          // under a building of the Liraen while it walks
+            "building.site.2", "building.rubble.2",
+            // landscapes (World asks for them)
+            "nature.tree.snow", "nature.tree.giant", "nature.tree.dead", "nature.tree.glass", "nature.bush.dry", "nature.mushroom", "nature.crystal", "nature.glass.a", "nature.glass.b",
+            "nature.icicle", "nature.fern", "prop.lantern", "prop.minecart", "prop.bones", "prop.tent", "prop.glasshouse",
+            // choice of the mission and the menu in the war
+            "campaign.stone",                     // one for each mission, to be touched
+            "menu.stone"                          // one for each line of the menu: 0.24 x 0.05 m, the words are put on it
+        };
 
         public static readonly IReadOnlyList<string> All = MakeAll();
 
@@ -80,7 +72,7 @@ namespace CM.Contracts
         {
             var ids = new List<string>();
             foreach (UnitKind k in System.Enum.GetValues(typeof(UnitKind))) ids.Add(Unit(k));
-            foreach (BuildingKind k in System.Enum.GetValues(typeof(BuildingKind))) { ids.Add(Building(k, 1)); ids.Add(Building(k, 2)); }
+            foreach (BuildingKind k in System.Enum.GetValues(typeof(BuildingKind))) { ids.Add(Building(k, 1)); ids.Add(Building(k, 2)); ids.Add(Building(k, 3)); }
             ids.AddRange(new[]
             {
                 "nature.tree.a", "nature.tree.b", "nature.tree.pine", "nature.bush", "nature.gold", "nature.rock",
@@ -89,6 +81,7 @@ namespace CM.Contracts
                 "room.shelf", "room.window", "room.photo", "room.letter", "room.calendar", "room.fridge", "room.can", "room.pizzabox",
                 "goddess.ysmere", "shrine.stone", "shrine.banner"
             });
+            ids.AddRange(New);
             for (int g = 1; g <= 7; g++) ids.Add(Gift((GiftKind)g));
             foreach (Side side in new[] { Side.Left, Side.Right })
             {
@@ -117,7 +110,24 @@ namespace CM.Contracts
             "building.done", "building.fall",
             "horn.enemy", "horn.age",
             "power.wind", "power.heal", "power.meteor",
-            "level.up", "win", "lose", "amb.valley", "amb.river"
+            "level.up", "win", "lose", "amb.valley", "amb.river",
+
+            // second build. An id without an own sound gets that of StandIns
+            "unit.hello.liraen", "unit.hello.dorrim", "unit.hello.gorrak", "unit.step.big", "unit.thrown", "unit.land",
+            "hit.siege", "hit.bolt", "hit.thorn", "work.stone", "work.grow", "work.herd",
+            "building.rise", "building.walk", "building.settle", "building.stamp", "wall.build", "gate.move",
+            "tree.plant", "tree.wake", "tunnel.dig", "tunnel.open", "tunnel.walk", "banner.raise", "drum.war",
+            "goal.done", "goal.failed", "goal.hint", "menu.open", "menu.save",
+            "weather.rain", "weather.snow", "weather.storm", "weather.thunder",
+            "amb.night", "amb.snow", "amb.forest", "amb.cave", "amb.steppe", "amb.glass",
+            "music.title", "music.dark", "music.goddess",
+            "music.hearth.peace", "music.hearth.war", "music.liraen.peace", "music.liraen.war",
+            "music.dorrim.peace", "music.dorrim.war", "music.gorrak.peace", "music.gorrak.war"
         };
+
+        /// The hello of a people. The Hearthfolk have the old one.
+        public static string Hello(Race race) => race == Race.Hearthfolk ? "unit.hello" : "unit.hello." + Peoples.Id(race);
+        /// A loop for SetLoop.
+        public static string Music(Race race, bool war) => "music." + Peoples.Id(race) + (war ? ".war" : ".peace");
     }
 }
